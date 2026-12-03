@@ -1,82 +1,106 @@
 # EzScript
 
-EzScript is a beginner-friendly, English-like programming language
-designed to be simple, readable, and powerful — plus a VS Code extension
-with syntax highlighting, snippets and a Run button.
+EzScript is a beginner-friendly, English-like programming language with
+**`ez`**, a fast native interpreter written in Rust (no runtime
+dependencies — one small self-contained binary).
 
 ```ezscript
 # Hello world
 print("Hello, EzScript!")
 
-# Variables
+# Variables — no '=' anywhere; that's the point
 let name be "Player"
 let score be 10
+score += 5
 
-# Condition (both English-style and symbolic operators work)
-if score greater than 5:
-    print("Welcome {name}, your score is {score}")
+# Conditions: English or symbols
+if score greater than 12:
+    print("Well played, {name}: {score} points")
 
-# Loop
+# Loops
 loop 3 times:
-    print("EzScript is easy")
+    print("attempt {loop_index}")
+
+# Functions
+function greet(who, greeting = "Hello"):
+    return greeting + ", " + who
+
+print(greet("EzScript"))
+
+# Lists and dictionaries, with real methods
+let scores be [72, 88, 61]
+scores.append(95)
+scores.sort()
+let ages be {"Ada": 36}
+let ages["Alan"] be 41
+print(scores, ages.keys().sort().join(", "))
 ```
+
+## Run a program
+
+```bash
+cargo build --release        # once
+ez main.ez                   # or ./target/release/ez main.ez
+```
+
+`ez` with no file starts an interactive REPL; `ez --explain EZ002`
+explains any error code, rustc-style. The full guide — installing,
+REPL, the whole language on one page — is in
+[docs/USAGE.md](docs/USAGE.md).
+
+## Errors like rustc's
+
+```
+error[EZ006]: expected 'be'
+  --> main.ez:3:7
+   |
+ 3 | let y 9
+   |       ^
+   |
+   = help: a let statement is written `let y be value`
+```
+
+Every error has a stable code, an underlined span and a fix hint;
+several mistakes are reported in one run, and `ez --explain <CODE>`
+prints the long-form explanation. The catalog is in
+[docs/ERRORS.md](docs/ERRORS.md).
 
 ## Repository layout
 
 ```
-Interpreter/        Python reference interpreter (ezscript_lang package)
-Examples/           Example .ez programs
-Extension/          VS Code extension (highlighting, snippets, Run button)
-native/ezscript-rs  Native Rust interpreter starter (core subset)
-tests/              Interpreter test suite (python tests/run_tests.py)
-docs/               IMPROVEMENTS.md (code review), ROADMAP.md (native rewrite plan)
+src/             the interpreter: lexer, parser, ast, interp, methods,
+                 builtins, diagnostics, repl
+tests/           the test suite (68 tests, runs Examples/ end to end)
+Examples/        example programs
+Extension/       VS Code extension (F5 runs the ez binary)
+docs/            USAGE, ERRORS, ROADMAP, IMPROVEMENTS
+.github/         CI: tests + release binaries (Windows .exe, Linux, macOS)
 ```
 
-## Running EzScript programs
+## Build, test, release
 
 ```bash
-python Interpreter/ezscript.py Examples/basics.ez
-# or
-cd Interpreter && python -m ezscript_lang ../Examples/basics.ez
+cargo build --release   # build the ez binary
+cargo test              # run the test suite
 ```
 
-Window and drawing functions (`createWindow`, `drawCircle`,
-`onKeyDown`, ...) need `python3-tk`; Pillow is needed for `loadImage`.
-Everything else runs on any Python 3.10+ without dependencies — if the
-GUI libraries are missing, console programs still work and window
-functions raise a clear error.
+Pushing a `v*` tag builds release binaries for Windows, Linux and
+macOS and attaches them to a GitHub Release (see
+[.github/workflows/build.yml](.github/workflows/build.yml)).
 
-## The VS Code extension (BETA VERSION)
+## VS Code
 
-This extension provides language support for **EzScript** within
-Visual Studio Code:
+Syntax highlighting, snippets, F5 to run the active `.ez` file with the
+`ez` binary (built once with `cargo build --release`, or set
+`ezscript.interpreterPath`). "EzScript: Run in Terminal" is for
+programs that use `input()`. Details in [docs/USAGE.md](docs/USAGE.md).
 
-- Syntax highlighting and code snippets
-- Press **F5** to run your `.ez` file (output panel)
-- "EzScript: Run in Terminal" for programs that read `input()`
+## Status and plans
 
-### Installation
-
-1. Open the Extensions view in Visual Studio Code.
-2. Search for **EzScript**.
-3. Install the extension.
-
-To develop locally: open `Extension/` in VS Code and press F5
-(*Extension Development Host*). The Run button executes the active
-`.ez` file with `Interpreter/ezscript.py`; Python 3 must be on your
-path (or set `ezscript.pythonPath`).
-
-## Tests
-
-```bash
-python tests/run_tests.py          # interpreter test suite (71 tests)
-cd native/ezscript-rs && cargo test  # native interpreter (34 tests)
-```
-
-## Going native (C / C++ / Rust)
-
-The plan for a standalone interpreter, the language choice analysis and
-a working Rust starter (lexer → parser → AST → tree-walking evaluator)
-live in [docs/ROADMAP.md](docs/ROADMAP.md). The code review of the old
-single-file interpreter — with every bug that was confirmed and fixed
-in 0.3.0 — is in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md).
+Window/graphics functions (`createWindow`, `drawCircle`,
+`onKeyDown`, ...) are not implemented in the native interpreter yet —
+calling one raises `EZ023` with a pointer to the plan in
+[docs/ROADMAP.md](docs/ROADMAP.md). The old Python interpreter (0.x)
+was fully replaced in 1.0.0; see
+[CHANGELOG.md](CHANGELOG.md) and
+[docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md) for the history.

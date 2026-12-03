@@ -1,13 +1,13 @@
 {
   "name": "ezscript",
   "displayName": "EzScript",
-  "description": "EzScript language support with built-in interpreter",
-  "version": "0.2.3",
+  "description": "EzScript language support with the native ez interpreter",
+  "version": "1.0.0",
   "publisher": "commit",
   "icon": "icon/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yourusername/ezscript-vscode"
+    "url": "https://github.com/yourusername/ezscript"
   },
   "galleryBanner": {
     "color": "#21214C",
@@ -139,10 +139,10 @@
     "configuration": {
       "title": "EzScript",
       "properties": {
-        "ezscript.showExecutionMessage": {
-          "type": "boolean",
-          "default": true,
-          "description": "Show message when executing EzScript files"
+        "ezscript.interpreterPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `ez` interpreter binary. Leave empty to auto-detect (target/release next to this repository, then PATH)."
         },
         "ezscript.clearTerminalBeforeRun": {
           "type": "boolean",

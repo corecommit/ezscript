@@ -2,19 +2,6 @@
 
 use std::rc::Rc;
 
-/// A runtime or parse error, always carrying the source line it came from.
-#[derive(Debug, Clone)]
-pub struct EzErr {
-    pub message: String,
-    pub line: usize,
-}
-
-impl EzErr {
-    pub fn new(message: impl Into<String>, line: usize) -> Self {
-        EzErr { message: message.into(), line }
-    }
-}
-
 /// A value produced by evaluating an EzScript expression.
 #[derive(Debug, Clone)]
 pub enum Value {
@@ -23,6 +10,9 @@ pub enum Value {
     Number(f64),
     Str(String),
     List(Vec<Value>),
+    /// Small ordered map; keys are matched with `==` (a linear scan is
+    /// fine for the programs EzScript is meant for).
+    Dict(Vec<(Value, Value)>),
     Builtin(&'static str),
     Function(Rc<FunctionDef>),
 }
@@ -35,6 +25,10 @@ impl PartialEq for Value {
             (Value::Number(a), Value::Number(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
+            (Value::Dict(a), Value::Dict(b)) => a
+                .iter()
+                .all(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && v == v2))
+                && a.len() == b.len(),
             (Value::Builtin(a), Value::Builtin(b)) => a == b,
             (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b),
             _ => false,
@@ -51,6 +45,7 @@ impl Value {
             Value::Number(_) => "number",
             Value::Str(_) => "string",
             Value::List(_) => "list",
+            Value::Dict(_) => "dictionary",
             Value::Builtin(_) | Value::Function(_) => "function",
         }
     }
@@ -63,9 +58,15 @@ impl Value {
             Value::Number(n) => fmt_number(*n),
             Value::Str(s) => s.clone(),
             Value::List(items) => {
-                let parts: Vec<String> =
-                    items.iter().map(Value::repr).collect();
+                let parts: Vec<String> = items.iter().map(Value::repr).collect();
                 format!("[{}]", parts.join(", "))
+            }
+            Value::Dict(pairs) => {
+                let parts: Vec<String> = pairs
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k.repr(), v.repr()))
+                    .collect();
+                format!("{{{}}}", parts.join(", "))
             }
             Value::Builtin(name) => format!("<function {}>", name),
             Value::Function(f) => format!("<function {}>", f.name),
@@ -76,16 +77,11 @@ impl Value {
     pub fn repr(&self) -> String {
         match self {
             Value::Str(s) => format!("\"{}\"", s),
-            Value::List(items) => {
-                let parts: Vec<String> =
-                    items.iter().map(Value::repr).collect();
-                format!("[{}]", parts.join(", "))
-            }
             other => other.display(),
         }
     }
 
-    /// Python-style truthiness (0, "", [] and null are false).
+    /// Python-style truthiness (0, "", [], {} and null are false).
     pub fn truthy(&self) -> bool {
         match self {
             Value::Null => false,
@@ -93,12 +89,14 @@ impl Value {
             Value::Number(n) => *n != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::List(l) => !l.is_empty(),
+            Value::Dict(d) => !d.is_empty(),
             Value::Builtin(_) | Value::Function(_) => true,
         }
     }
 }
 
-/// Numbers print without a trailing `.0` when they are whole.
+/// Numbers print without a trailing `.0` when they are whole:
+/// `8 / 2` prints `4` (the old Python interpreter printed `4.0`).
 pub fn fmt_number(n: f64) -> String {
     if n.is_finite() && n == n.trunc() && n.abs() < 1e16 {
         format!("{}", n as i64)
@@ -136,10 +134,16 @@ pub enum ExprKind {
     Interpolate(Vec<InterpPart>),
     Bool(bool),
     List(Vec<Expr>),
+    Dict(Vec<(Expr, Expr)>),
     Var(String),
     Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// Chained comparison: `1 less than x less than 10`; each operand is
+    /// evaluated at most once, like Python.
+    Chain(Vec<Expr>, Vec<BinOp>),
     Unary(UnOp, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>),
+    /// Method call: `xs.append(1)`, `name.upper()`
+    Method(Box<Expr>, String, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     ReadFile(Box<Expr>),
 }
@@ -161,6 +165,10 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    /// Membership: `x in xs` (list value, substring, dictionary key)
+    In,
+    /// `x not in xs`
+    NotIn,
 }
 
 impl BinOp {
@@ -181,6 +189,8 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "and",
             BinOp::Or => "or",
+            BinOp::In => "in",
+            BinOp::NotIn => "not in",
         }
     }
 }
@@ -191,6 +201,15 @@ pub enum UnOp {
     Not,
 }
 
+/// The target of a `let ... be` statement.
+#[derive(Debug)]
+pub enum LetTarget {
+    /// One or more plain variables (multiple = unpacking).
+    Vars(Vec<String>),
+    /// `items[0]`, `grid[1][2]`, `d["k"]` — index assignment.
+    Indexed { name: String, indices: Vec<Expr> },
+}
+
 #[derive(Debug)]
 pub struct Stmt {
     pub kind: StmtKind,
@@ -199,14 +218,17 @@ pub struct Stmt {
 
 #[derive(Debug)]
 pub enum StmtKind {
-    /// `let x be v` / `let a, b be v`
-    Let { names: Vec<String>, value: Expr },
-    /// `x += 1` (all augmented operators)
-    AugAssign { name: String, op: BinOp, value: Expr },
+    /// `let x be v` / `let a, b be v` / `let items[0] be v`
+    Let { target: LetTarget, value: Expr },
+    /// `x += 1`, `items[0] += 1` (all augmented operators)
+    AugAssign { target: LetTarget, op: BinOp, value: Expr },
     /// `print(a, b, ...)`
     Print(Vec<Expr>),
     /// `if` / `elif` / `else`: (condition, body) pairs, then the else body
-    If { branches: Vec<(Option<Expr>, Vec<Stmt>)>, else_body: Option<Vec<Stmt>> },
+    If {
+        branches: Vec<(Option<Expr>, Vec<Stmt>)>,
+        else_body: Option<Vec<Stmt>>,
+    },
     /// `loop n times:` (loop_index is bound inside the body)
     Loop { count: Expr, body: Vec<Stmt> },
     While { cond: Expr, body: Vec<Stmt> },
@@ -217,7 +239,11 @@ pub enum StmtKind {
     Break,
     Continue,
     Throw(Expr),
-    TryCatch { try_body: Vec<Stmt>, catch_var: Option<String>, catch_body: Vec<Stmt> },
+    TryCatch {
+        try_body: Vec<Stmt>,
+        catch_var: Option<String>,
+        catch_body: Vec<Stmt>,
+    },
     /// `wait n seconds`
     Wait(Expr),
     /// `write c to file p` / `append c to file p`

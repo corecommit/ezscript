@@ -1,0 +1,18 @@
+[package]
+name = "ezscript"
+version = "1.0.0"
+edition = "2021"
+description = "EzScript: a beginner-friendly, English-like interpreted language — native interpreter (ez)"
+license = "MIT"
+
+# Intentionally no dependencies: the whole interpreter is std-only, so
+# `cargo build` works offline and the binary is fully self-contained.
+[dependencies]
+
+[lib]
+name = "ezscript"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ez"
+path = "src/main.rs"

@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "ezscript-rs"
-version = "0.1.0"
+name = "ezscript"
+version = "1.0.0"

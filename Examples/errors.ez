@@ -1,0 +1,34 @@
+# Errors: throwing and catching
+
+try:
+    throw "the network is down"
+catch e:
+    print("caught: " + e)
+
+try:
+    let x be 1 / 0
+catch e:
+    print("runtime error caught: {e}")
+
+# Error variables are normal strings
+let message be "disk full"
+try:
+    throw message
+catch e:
+    print(e.upper())
+
+# try/catch recovers and the program keeps going
+let attempts be 0
+try:
+    let attempts be attempts + 1
+    throw "still failing"
+catch e:
+    let attempts be attempts + 1
+print("attempts: {attempts}")
+
+# for each + try/catch together
+for each item in [1, 2, 0, 4]:
+    try:
+        print("100 / {item} = {100 / item}")
+    catch e:
+        print("cannot divide by {item}: {e}")

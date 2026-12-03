@@ -2,36 +2,58 @@
 /**
  * EzScript VS Code extension entry point.
  *
- * Runs the active .ez file through the Python interpreter in
- * Interpreter/ezscript.py:
- *   - "EzScript: Run EzScript File"  (ezscript.run)        -> output panel
+ * Runs the active .ez file through the native `ez` interpreter
+ * (the Rust binary in this repository):
+ *   - "EzScript: Run EzScript File"  (ezscript.run)          -> output panel
  *   - "EzScript: Run in Terminal"     (ezscript.runInTerminal) -> integrated
  *     terminal, for programs that use input()
+ *
+ * The binary is looked for in this order:
+ *   1. the "ezscript.interpreterPath" setting
+ *   2. target/release/ez[.exe] next to this repository (cargo build --release)
+ *   3. target/debug/ez[.exe]
+ *   4. an `ez` on PATH
  */
 
+const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 
-/** Absolute path to the interpreter shipped with the repository. */
-function interpreterPath(context) {
-    return path.join(context.extensionPath, '..', 'Interpreter', 'ezscript.py');
+function binaryName() {
+    return process.platform === 'win32' ? 'ez.exe' : 'ez';
 }
 
-/** Candidate commands for finding a Python 3 interpreter. */
-function pythonCandidates() {
+/** Locate the `ez` interpreter binary: a known path, or bare "ez". */
+function findInterpreter(context) {
     const configured = vscode.workspace
         .getConfiguration('ezscript')
-        .get('pythonPath');
+        .get('interpreterPath');
     if (configured) {
-        return [configured.split(' ')];
+        return configured;
     }
-    return process.platform === 'win32'
-        ? [['python'], ['py', '-3']]
-        : [['python3'], ['python']];
+    const repo = path.join(context.extensionPath, '..');
+    const candidates = [
+        path.join(repo, 'target', 'release', binaryName()),
+        path.join(repo, 'target', 'debug', binaryName()),
+    ];
+    for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+            return candidate;
+        }
+    }
+    return binaryName(); // hope it is on PATH
+}
+
+function noBinaryMessage() {
+    return (
+        'EzScript: the `ez` interpreter binary was not found.\n' +
+        'Build it once with:  cargo build --release\n' +
+        'or set "ezscript.interpreterPath" to the binary.\n' +
+        'See docs/USAGE.md for the full guide.'
+    );
 }
 
 function activate(context) {
-    const interpreter = interpreterPath(context);
     let outputChannel = null;
 
     function getOutputChannel() {
@@ -40,13 +62,6 @@ function activate(context) {
             context.subscriptions.push(outputChannel);
         }
         return outputChannel;
-    }
-
-    function clearOutputIfConfigured() {
-        if (vscode.workspace.getConfiguration('ezscript')
-                .get('clearTerminalBeforeRun')) {
-            getOutputChannel().clear();
-        }
     }
 
     context.subscriptions.push(
@@ -59,42 +74,29 @@ function activate(context) {
             }
             const file = editor.document.uri.fsPath;
             await editor.document.save();
-            clearOutputIfConfigured();
 
+            const interpreter = findInterpreter(context);
             const channel = getOutputChannel();
+            if (vscode.workspace.getConfiguration('ezscript')
+                    .get('clearTerminalBeforeRun')) {
+                channel.clear();
+            }
             channel.show(true);
             channel.appendLine(`Running ${path.basename(file)} ...`);
-            if (vscode.workspace.getConfiguration('ezscript')
-                    .get('showExecutionMessage') === false) {
-                channel.clear();
-                // message already suppressed: nothing more to do
-            }
 
             const { execFile } = require('child_process');
-            const candidates = pythonCandidates();
-            const tryNext = (index) => {
-                if (index >= candidates.length) {
-                    channel.appendLine(
-                        'EzScript: no Python 3 interpreter found. ' +
-                        'Install Python 3 or set "ezscript.pythonPath".');
+            execFile(interpreter, ['--color=never', file], (error, stdout, stderr) => {
+                if (error && error.code === 'ENOENT') {
+                    channel.appendLine(noBinaryMessage());
                     return;
                 }
-                const cmd = candidates[index];
-                execFile(cmd[0], [...cmd.slice(1), interpreter, file],
-                        (error, stdout, stderr) => {
-                    if (error && error.code === 'ENOENT') {
-                        tryNext(index + 1);
-                        return;
-                    }
-                    if (stdout) channel.append(stdout.trimEnd());
-                    if (stderr) channel.append(stderr.trimEnd());
-                    if (error && error.code) {
-                        channel.appendLine(
-                            `\nEzScript exited with code ${error.code}.`);
-                    }
-                });
-            };
-            tryNext(0);
+                if (stdout) channel.append(stdout.trimEnd());
+                if (stderr) channel.append(stderr.trimEnd());
+                if (error && typeof error.code === 'number') {
+                    channel.appendLine(
+                        `\nEzScript exited with code ${error.code}.`);
+                }
+            });
         }),
 
         vscode.commands.registerCommand('ezscript.runInTerminal', () => {
@@ -105,17 +107,13 @@ function activate(context) {
                 return;
             }
             const file = editor.document.uri.fsPath;
+            const interpreter = findInterpreter(context);
             const terminal = vscode.window.createTerminal('EzScript');
             if (vscode.workspace.getConfiguration('ezscript')
                     .get('clearTerminalBeforeRun')) {
                 terminal.sendText('clear', true);
             }
-            // python3 / python / py -3, quoted for spaces in paths
-            const run = pythonCandidates()
-                .map((cmd) => cmd.map((part) => `"${part}"`).join(' '))
-                .map((py) => `${py} "${interpreter}" "${file}"`)
-                .join(' || ');
-            terminal.sendText(run, true);
+            terminal.sendText(`"${interpreter}" "${file}"`, true);
             terminal.show();
         })
     );

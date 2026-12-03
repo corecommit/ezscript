@@ -1,109 +1,105 @@
 # Changelog
 
-## [0.3.0] - 2026-12-03
+## [1.0.0] - 2026-12-03
+
+The interpreter is now **fully native** — no Python involved.
 
 ### Changed
-- Interpreter restructured: the single 1,285-line `ezscript.py` is now
-  the `ezscript_lang` package (errors, config, textutils, builtins,
-  graphics, expressions, interpreter) with a thin CLI entry — same
-  commands as before (`python Interpreter/ezscript.py file.ez`,
-  `python -m ezscript_lang file.ez`)
-- Graphics (tkinter/PIL) are now optional imports: console programs run
-  without them, window functions raise clear errors on machines without
-  a GUI stack
+- The interpreter is the Rust `ez` binary (crate at the repository
+  root); the Python interpreter (`Interpreter/ezscript.py`, the
+  `ezscript_lang` package and its test suite) was removed
+- The interpreter command is now `ez main.ez` (previously
+  `python Interpreter/ezscript.py main.ez`)
+- Whole numbers print without a trailing `.0`: `8 / 2` prints `4`
+  (the Python interpreter printed `4.0`)
+- Dictionary display is EzScript-native: `{"a": 1}`
+
+### Added
+- **Rustc-style diagnostics**: every error has a stable code
+  (`EZ002`), a message, an underlined span in the source line and a
+  `help:` hint on how to fix it; several parse errors are reported in
+  one run (recovery between statements) with a rustc-style summary;
+  `ez --explain <CODE>` prints the long-form explanation of any code
+  (catalog: `docs/ERRORS.md`)
+- **Interactive REPL** (`ez` with no file): statements run on Enter,
+  blocks finish with an empty line, lone expressions echo their value,
+  `help` prints a quick reference
+- **Dictionaries**: literals (single- and multi-line), indexing,
+  `len`, `keys`, `values`, `contains`, `get`, `remove`
+- **Methods**: strings (`upper`, `lower`, `trim`, `split`,
+  `contains`, `starts_with`, `ends_with`, `replace`), lists (`append`,
+  `pop`, `insert`, `remove`, `index`, `count`, `contains`, `reverse`,
+  `sort`, `join`), dictionaries (`keys`, `values`, `contains`, `get`,
+  `remove`) — mutating methods change the variable in place, and
+  `sort`/`reverse` also return the list so chains like
+  `words.split().sort().join(", ")` work
+- **Index assignment**: `let items[0] be 9` and `let d["k"] be v`
+  (dictionaries add the key), plus `items[0] += 1` — this was a
+  top gap in the old interpreter
+- **`in` / `not in`** operators (lists, substrings, dictionary keys)
+  and **chained comparisons** (`1 less than x less than 10`, each
+  operand evaluated once)
+- New built-ins: `type`, `sorted`; `--color auto/always/never`,
+  `--version`, `--help`
+- **GitHub Actions workflow**: tests on every push/PR; release
+  binaries for Windows (`ez-windows-x86_64.exe`), Linux and macOS on
+  every `v*` tag, attached to a GitHub Release
+- Docs: `docs/USAGE.md` (the complete `ez main.ez` guide), `docs/ERRORS.md`
+  (the error catalog), refreshed `docs/ROADMAP.md`
+- Example updates: `strings.ez` (methods), `lists_dicts.ez`
+  (dictionaries, methods, index assignment), new `errors.ez`
+- Test suite: 68 tests, including end-to-end runs of `Examples/`
+  through the binary
 
 ### Fixed
-- `print("cat" + "dog")` no longer prints `cat" + "dog` (expressions
-  that merely start and end with quotes are no longer mistaken for one
-  string literal)
-- `x **= 3` no longer fails with `Variable 'x *' is not defined`
-  (longest augmented operator now wins)
-- Natural-language operators (`is`, `greater than`, `true`, ...) are no
-  longer rewritten inside string literals in compound expressions
-  (`print(name + " is " + name)` now prints `Sam is Sam`)
-- Escape handling is done in one pass: `"back\\n"` now prints a literal
-  backslash and `n`, not backslash + newline
-- A nested `loop` no longer leaves its own `loop_index` behind for the
-  outer loop (`loop_index` is restored when the loop ends)
-- A `{` or `[` inside a string no longer makes the interpreter swallow
-  following lines when scanning multi-line list/dict literals
-- `print("a+=b")` is no longer parsed as an augmented assignment
-- `let x be 5 # comment` and keywords like `be`/`to file` are now split
-  outside strings (`write "a to file b" to file "out.txt"` works)
-- A `let` without `be` is now an error instead of a silent no-op
-- Functions now restore the global variables even when their body
-  raises an error caught by EzScript `try/catch`
-- Blocks indented by 1–3 spaces run instead of being silently skipped
-- `createWindow` canMaximize default is consistently `False`
-- `python ezscript.py` with no arguments prints a usage message
-- Removed dead code: the unreachable `let ... be input(...)` branch, the
-  unreachable `.`-method-call branch, duplicated escape/interpolation
-  logic
+- Multi-line `[...]` / `{...}` literals now parse in the native
+  interpreter (matched the Python behavior after the examples
+  exposed the gap)
+- `return` no longer swallows the next statement's tokens when
+  bracketed expressions span lines
 
-### Added
-- Interpolation now works in every string literal (including
-  `"a" + "{x}"`) and placeholders can contain expressions:
-  `print("best: {max(scores)}")`; invalid placeholders stay literal
-- Test suite: `python tests/run_tests.py` (71 tests, includes
-  `Examples/basics.ez` end-to-end)
-- New examples: `strings.ez`, `functions.ez`, `lists_dicts.ez`,
-  `files.ez`, `graphics.ez`
-- `docs/IMPROVEMENTS.md` (full code review with reproduced bugs) and
-  `docs/ROADMAP.md` (C vs C++ vs Rust analysis and the native rewrite
-  plan)
-- Native Rust interpreter starter in `native/ezscript-rs`: lexer with
-  INDENT/DEDENT tokens, recursive-descent parser, AST, tree-walking
-  evaluator with real scoping, 34 tests, byte-identical output to the
-  Python interpreter on the core examples
-- Working VS Code extension: `extension.js` and
-  `language-configuration.json` were referenced by `package.json` but
-  missing from the repository (the extension could not activate and F5
-  did nothing); both are included now, along with placeholder icons
+### Removed
+- The Python interpreter and its 71-test suite (git history keeps
+  them; see `docs/IMPROVEMENTS.md` for what the review found)
+- The graphics API is not yet available natively: calling
+  `createWindow`, `drawCircle`, `onKeyDown`, `keyStates`, ... raises
+  `EZ023` with a pointer to the plan (`docs/ROADMAP.md`)
+
+## [0.3.0] - 2026-12-03
+- Interpreter restructured into the `ezscript_lang` package; 16
+  confirmed bugs fixed (string concatenation of two literals, `**=`,
+  natural-language operators corrupting strings, escape order,
+  nested `loop_index`, brackets in strings, ...); interpolation in
+  every string literal and inside placeholders; 71-test suite;
+  working VS Code extension (`extension.js` was missing from the
+  repository); Rust starter interpreter in `native/` — see
+  `docs/IMPROVEMENTS.md` in the 0.3.0 tree for the full review
 
 ## [0.2.3] - 2025-12-30
-- `print "hi"` changed to `print("Hi")`
-- `broadcast` removed
-- `set <variable> to <string>` removed
-- Snippet Fixes
+- `print "hi"` changed to `print("Hi")`; `broadcast` removed;
+  `set <variable> to <string>` removed; snippet fixes
 
 ## [0.2.2] - 2025-12-30
-
-### Added
-- New window and graphics API features:
-  - `createWindow`
-  - `setWindowTitle`
-  - `setWindowSize`
-  - `setBackground`
-  - `setWindowIcon`
-  - `removeWindowIcon`
-  - `showWindow`
-  - `closeWindow`
-  - `clearWindow`
-  - `updateWindow`
-  - `drawCircle`
-  - `drawRectangle`
-  - `drawLine`
-  - `drawText`
-  - `loadImage`
-  - `onKeyDown`
-  - `onKeyUp`
-  - `keyStates`
+- Window and graphics API: `createWindow`, `setWindowTitle`,
+  `setWindowSize`, `setBackground`, `setWindowIcon`,
+  `removeWindowIcon`, `showWindow`, `closeWindow`, `clearWindow`,
+  `updateWindow`, `drawCircle`, `drawRectangle`, `drawLine`,
+  `drawText`, `loadImage`, `onKeyDown`, `onKeyUp`, `keyStates`
 
 ## [0.1.2] - 2025-12-29
-- Major Bug Fixes
+- Major bug fixes
 
 ## [0.1.1] - 2025-12-28
-- Added Interpreter, use F5 to run the code or besides the run button press the drop down arrow and click run ez file
-- Bug Fixes
+- Added the Python interpreter; F5 support
 
 ## [0.0.3] - 2025-12-28
-- Bug Fixes
+- Bug fixes
 
 ## [0.0.2] - 2025-12-27
-- Logo Change
+- Logo change
 
 ## [0.0.1] - 2025-12-27
-- Snippet Fixes
+- Snippet fixes
 
 ## [0.0.0] - 2025-12-27
-- Initial release with only syntax highlighting
+- Initial release with syntax highlighting

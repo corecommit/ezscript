@@ -14,6 +14,12 @@ let grid be [
 ]
 print("grid[1][2] is {grid[1][2]}")
 
+# Changing a list in place and through index assignment
+scores.append(100)
+let scores[0] be 70
+scores[1] += 2
+print(scores)
+
 # for each over a list
 for each score in scores:
     if score greater or equal to 88:
@@ -30,3 +36,14 @@ let config be {
     "title": "Ez"
 }
 print(config["title"])
+
+# Index assignment on dictionaries (new keys are added)
+let ages["Grace"] be 45
+ages["Ada"] += 1
+print("people: {len(ages)}, Ada is now {ages['Ada']}, Grace is {ages['Grace']}")
+
+# Dictionary methods
+print("keys: {ages.keys().sort().join(', ')}")
+print("is Alan there? {ages.contains('Alan')}")
+print("Grace or default: {ages.get('Grace', 0)}")
+print("missing key falls back: {ages.get('Nope', -1)}")

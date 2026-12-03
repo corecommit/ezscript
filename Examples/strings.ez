@@ -1,4 +1,4 @@
-# Strings: interpolation, concatenation and escapes
+# Strings: interpolation, concatenation, escapes and methods
 let name be "EzScript"
 
 print("Hello from {name}!")
@@ -19,3 +19,16 @@ print(template)
 
 # Built-in string helpers
 print(len(name))
+
+# Methods
+let padded be "   spaces around   "
+print("[" + padded.trim() + "]")
+print(padded.trim().upper())
+print(padded.lower().trim())
+print("does it contain Ez? {name.contains('Ez')}")
+print("a-b-c".split("-"))
+print("words in a  sentence".split())
+print("one two".replace("two", "three"))
+print("hello".upper().contains("ELL"))
+print("hello".upper().starts_with("HE"))
+print("script.ez".ends_with(".ez"))

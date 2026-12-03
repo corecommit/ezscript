@@ -1,0 +1,32 @@
+# Lists and dictionaries
+
+let scores be [72, 88, 95, 61]
+
+print("third score: {scores[2]}")
+print("count: {len(scores)}")
+print("best: {max(scores)}")
+print("average: {sum(scores) / len(scores)}")
+
+# Multiline list literal
+let grid be [
+    [1, 2, 3],
+    [4, 5, 6]
+]
+print("grid[1][2] is {grid[1][2]}")
+
+# for each over a list
+for each score in scores:
+    if score greater or equal to 88:
+        print("great job: {score}")
+
+# Dictionary literal
+let ages be {"Ada": 36, "Alan": 41}
+print("Ada is {ages['Ada']}")
+
+# Multiline dictionary literal
+let config be {
+    "width": 800,
+    "height": 600,
+    "title": "Ez"
+}
+print(config["title"])

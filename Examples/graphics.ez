@@ -1,0 +1,14 @@
+# Graphics: a small window with shapes (needs a display)
+
+createWindow(400, 300, "EzScript Graphics")
+
+setBackground("white")
+drawRectangle(20, 20, 120, 80, "black", "lightblue")
+drawCircle(200, 60, 40, "black", "gold")
+drawLine(20, 200, 380, 250, "red", 3)
+drawText(150, 150, "Hello from EzScript!", "black", 16)
+
+onKeyDown space:
+    print("space pressed")
+
+showWindow()

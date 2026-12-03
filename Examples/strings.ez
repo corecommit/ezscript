@@ -1,0 +1,21 @@
+# Strings: interpolation, concatenation and escapes
+let name be "EzScript"
+
+print("Hello from {name}!")
+print("Concatenation: " + name + " is easy")
+
+let first be "Ada"
+let last be "Lovelace"
+print("Full name: {first} {last}")
+
+# Escapes: \n newline, \t tab, \\ backslash, \" quote
+print("line one\nline two")
+print("col1\tcol2\tcol3")
+print("backslash: \\ and quote: \"")
+
+# A string value with braces stays literal
+let template be "{name} is a placeholder"
+print(template)
+
+# Built-in string helpers
+print(len(name))

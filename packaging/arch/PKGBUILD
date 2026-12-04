@@ -1,0 +1,86 @@
+# EzScript — Arch Linux package.
+#
+# Build from a repository checkout:
+#   cd packaging/arch && makepkg -si
+#
+# The PKGBUILD copies the repository it lives in (two levels up), builds the
+# `ez` interpreter with cargo, and stages the interpreter, the examples, the
+# tree-sitter grammar and both editor extensions (Zed and VS Code). The
+# install hooks (ezscript.install + sync-editor-extensions) then deploy the
+# editor extensions into every user's editors on `pacman -U`.
+
+pkgname=ezscript
+pkgver=1.0.0
+pkgrel=2
+pkgdesc="EzScript: a beginner-friendly, English-like interpreted language — native interpreter and editor extensions for Zed and VS Code"
+arch=('x86_64')
+url="https://github.com/yourusername/ezscript"
+license=('MIT')
+depends=('glibc')
+makedepends=('rust')
+checkdepends=()
+install=ezscript.install
+source=()
+sha256sums=()
+
+_repo_root="$startdir/../.."
+
+prepare() {
+    rm -rf "$srcdir/ezscript"
+    mkdir -p "$srcdir/ezscript"
+    # Copy the repository: no git internals, no build output, no editor
+    # caches, no release artifacts.
+    tar -C "$_repo_root" \
+        --exclude='./.git' \
+        --exclude='./target' \
+        --exclude='*/target' \
+        --exclude='./download' \
+        --exclude='*/node_modules' \
+        --exclude='./.vscode' \
+        -cf - . | tar -C "$srcdir/ezscript" -xf -
+}
+
+build() {
+    cd "$srcdir/ezscript"
+    cargo build --release --locked
+}
+
+check() {
+    cd "$srcdir/ezscript"
+    cargo test --release --locked
+}
+
+package() {
+    cd "$srcdir/ezscript"
+
+    # --- interpreter ---
+    install -Dm755 target/release/ez "$pkgdir/usr/bin/ez"
+
+    # --- examples, docs, license ---
+    install -dm755 "$pkgdir/usr/share/ezscript/examples"
+    install -Dm644 Examples/*.ez -t "$pkgdir/usr/share/ezscript/examples/"
+    install -Dm644 README.md docs/USAGE.md docs/ERRORS.md docs/ROADMAP.md \
+        -t "$pkgdir/usr/share/doc/ezscript/"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/ezscript/LICENSE"
+
+    # --- payload for the editor extensions ---
+    # tree-sitter grammar sources (the prebuilt wasm Zed loads ships in
+    # Zed/grammars/; these sources are for dev-extension checkouts)
+    install -dm755 "$pkgdir/usr/share/ezscript/tree-sitter-ezscript"
+    cp -a tree-sitter-ezscript/. "$pkgdir/usr/share/ezscript/tree-sitter-ezscript/"
+    rm -f "$pkgdir/usr/share/ezscript/tree-sitter-ezscript/queries"
+    # Zed extension (queries, snippets, manifest)
+    install -dm755 "$pkgdir/usr/share/ezscript/zed-extension"
+    cp -a Zed/. "$pkgdir/usr/share/ezscript/zed-extension/"
+    # VS Code extension
+    install -dm755 "$pkgdir/usr/share/ezscript/vscode-extension"
+    cp -a Extension/. "$pkgdir/usr/share/ezscript/vscode-extension/"
+
+    # --- extension sync machinery ---
+    install -Dm755 packaging/arch/sync-editor-extensions \
+        "$pkgdir/usr/lib/ezscript/sync-editor-extensions"
+    install -Dm644 packaging/arch/profile.d/ezscript-editor-extensions.sh \
+        "$pkgdir/etc/profile.d/ezscript-editor-extensions.sh"
+    install -Dm644 packaging/arch/fish/ezscript-editor-extensions.fish \
+        "$pkgdir/etc/fish/conf.d/ezscript-editor-extensions.fish"
+}

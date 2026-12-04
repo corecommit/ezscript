@@ -1,0 +1,66 @@
+# ezscript package install hooks (run by pacman -U).
+
+post_install() {
+    if [ -x /usr/lib/ezscript/sync-editor-extensions ]; then
+        /usr/lib/ezscript/sync-editor-extensions --all
+    fi
+    show_note
+}
+
+post_upgrade() {
+    if [ -x /usr/lib/ezscript/sync-editor-extensions ]; then
+        /usr/lib/ezscript/sync-editor-extensions --all
+    fi
+    show_note
+}
+
+show_note() {
+    cat <<'EOF'
+EzScript is installed.
+
+  interpreter : /usr/bin/ez        (run `ez` for the REPL, `ez --help`)
+  examples    : /usr/share/ezscript/examples
+  docs        : /usr/share/doc/ezscript
+
+The editor extensions were installed automatically for every existing
+user of a supported editor — Zed (native or Flatpak), VS Code, VS Code
+Insiders, VSCodium, Cursor and Windsurf. Restart the editor to pick them
+up. New accounts (or newly installed editors) are covered on next login
+via /etc/profile.d/ezscript-editor-extensions.sh; set
+EZSCRIPT_SKIP_EDITOR_EXTENSIONS=1 to opt out, or run
+/usr/lib/ezscript/sync-editor-extensions manually at any time.
+EOF
+}
+
+post_remove() {
+    # NOTE: this hook runs after the package files are gone, so the removal
+    # is implemented here instead of calling /usr/lib/ezscript/....
+    marker=.ezscript-extensions-version
+    publisher=commit
+    passwd_file=${EZSCRIPT_PASSWD_FILE:-/etc/passwd}
+
+    while IFS=: read -r user pass uid gid gecos home shell; do
+        case $uid in '' | *[!0-9]*) continue ;; esac
+        [ "$uid" -ge 1000 ] || continue
+        case $home in /*) ;; *) continue ;; esac
+        [ -d "$home" ] || continue
+
+        for data in ".local/share/zed" ".var/app/dev.zed.Zed/data/zed"; do
+            d="$home/$data/extensions/installed/ezscript"
+            if [ -f "$d/$marker" ]; then
+                rm -rf "$d"
+                echo "ezscript: removed Zed extension from $home"
+            fi
+        done
+        for parent in .vscode .vscode-insiders .vscode-oss .cursor .windsurf; do
+            for d in "$home/$parent/extensions/$publisher.ezscript-"*; do
+                if [ -d "$d" ]; then
+                    rm -rf "$d"
+                    echo "ezscript: removed $parent extension from $home"
+                fi
+            done
+        done
+    done <"$passwd_file"
+
+    echo "ezscript removed; editor extensions were uninstalled from user homes."
+}

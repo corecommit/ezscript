@@ -1,8 +1,9 @@
 name: Build
 
 # Tests every push/PR, builds the `ez` interpreter for every platform
-# (including ez.exe for Windows), and attaches the binaries to a GitHub
-# Release when a v* tag is pushed:
+# (including ez.exe for Windows), builds the Arch package
+# (ezscript-1.0.0-2-x86_64.pkg.tar.zst) with packaging/arch/build-package.py,
+# and attaches everything to a GitHub Release when a v* tag is pushed:
 #
 #     git tag v1.0.0
 #     git push origin v1.0.0
@@ -12,6 +13,7 @@ name: Build
 #   ez-linux-x86_64
 #   ez-macos-x86_64
 #   ez-macos-aarch64
+#   ezscript-1.0.0-2-x86_64.pkg.tar.zst (the Arch package, packaging/arch/)
 
 on:
   push:
@@ -95,9 +97,45 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  package:
+    name: Arch package
+    needs: test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install python-zstandard
+        run: python -m pip install zstandard
+
+      # The runners are Ubuntu, so makepkg is unavailable — build-package.py
+      # builds the same .pkg.tar.zst anywhere (it runs the test suite and the
+      # examples end to end before packaging).
+      - name: Build ezscript-1.0.0-2-x86_64.pkg.tar.zst
+        run: python3 packaging/arch/build-package.py --out dist
+
+      # Exercise the editor-extension deployment against fake user homes.
+      - name: Test the editor-extension automation
+        run: packaging/arch/test-package.sh dist/ezscript-1.0.0-2-x86_64.pkg.tar.zst
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ezscript-arch-x86_64
+          path: dist/ezscript-1.0.0-2-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: build
+    needs: [build, package]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

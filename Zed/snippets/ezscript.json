@@ -1,0 +1,830 @@
+{
+  "Let Variable": {
+    "body": [
+      "let ${1:variable} be ${2:value}"
+    ],
+    "prefix": "let",
+    "description": "Create a variable with 'let'"
+  },
+  "Multiple Variables": {
+    "body": [
+      "let ${1:var1}, ${2:var2} be ${3:value1}, ${4:value2}"
+    ],
+    "prefix": "letmulti",
+    "description": "Create multiple variables"
+  },
+  "String Interpolation": {
+    "body": [
+      "\"${1:text} {${2:variable}} ${3:more text}\""
+    ],
+    "prefix": "interpolate",
+    "description": "String with variable interpolation"
+  },
+  "Print": {
+    "body": [
+      "print(${1:expr})"
+    ],
+    "prefix": "print",
+    "description": "Print a value or expression"
+  },
+  "Print Multiple": {
+    "body": [
+      "print(${1:expr1}, ${2:expr2}, ${3:expr3})"
+    ],
+    "prefix": "printm",
+    "description": "Print multiple values"
+  },
+  "Print with Interpolation": {
+    "body": [
+      "print(\"${1:text} {${2:variable}}\")"
+    ],
+    "prefix": "printi",
+    "description": "Print with string interpolation"
+  },
+  "Input": {
+    "body": [
+      "input(\"${2:prompt}\")"
+    ],
+    "prefix": "input",
+    "description": "Get user input"
+  },
+  "If Statement": {
+    "body": [
+      "if ${1:condition} then",
+      "    ${2:# code here}"
+    ],
+    "prefix": "if",
+    "description": "If statement with 'then'"
+  },
+  "If with Colon": {
+    "body": [
+      "if ${1:condition}:",
+      "    ${2:# code here}"
+    ],
+    "prefix": "ifc",
+    "description": "If statement with colon"
+  },
+  "If-Else": {
+    "body": [
+      "if ${1:condition} then",
+      "    ${2:# if true}",
+      "else",
+      "    ${3:# if false}"
+    ],
+    "prefix": "if else",
+    "description": "If-else statement"
+  },
+  "Else": {
+    "body": [
+      "else",
+      "    ${1:# code here}"
+    ],
+    "prefix": "else",
+    "description": "Else Statement"
+  },
+  "If-Elif-Else": {
+    "body": [
+      "if ${1:condition1} then",
+      "    ${2:# first condition}",
+      "elif ${3:condition2} then",
+      "    ${4:# second condition}",
+      "else",
+      "    ${5:# default case}"
+    ],
+    "prefix": "if elif else",
+    "description": "If-elif-else statement"
+  },
+  "Is": {
+    "body": [
+      "is"
+    ],
+    "prefix": "is"
+  },
+  "Natural Language If (is less than)": {
+    "body": [
+      "is less than"
+    ],
+    "prefix": "islessthan",
+    "description": "If lesser than"
+  },
+  "And": {
+    "body": [
+      "and"
+    ],
+    "prefix": "and",
+    "description": "compares two conditions and returns true if both are true"
+  },
+  "Is Lesser Or Equal To": {
+    "body": [
+      "is lesser or equal to"
+    ],
+    "prefix": "islesserorequalto",
+    "description": "checks if a value is less than or equal to another"
+  },
+  "Is Greater Or Equal To": {
+    "body": [
+      "is greater or equal to"
+    ],
+    "prefix": "isgreaterorequalto",
+    "description": "checks if a value is greater than or equal to another"
+  },
+  "Is Not": {
+    "body": [
+      "is not"
+    ],
+    "prefix": "isnot",
+    "description": "checks something is not something else"
+  },
+  "Is Not Equal": {
+    "body": [
+      "is not equal to"
+    ],
+    "prefix": "isnotequalto",
+    "description": "checks if two values are not equal"
+  },
+  "Natural Language If (is equal to)": {
+    "body": [
+      "is equal to"
+    ],
+    "prefix": "isequalto",
+    "description": "If with natural language comparison"
+  },
+  "Natural Language If (greater than)": {
+    "body": [
+      "is greater than"
+    ],
+    "prefix": "isgreaterthan",
+    "description": "if greater than something"
+  },
+  "While Loop": {
+    "body": [
+      "while ${1:condition} then",
+      "    ${2:# code here}"
+    ],
+    "prefix": "while",
+    "description": "While loop with 'then'"
+  },
+  "While with Colon": {
+    "body": [
+      "while ${1:condition}:",
+      "    ${2:# code here}"
+    ],
+    "prefix": "whilec",
+    "description": "While loop with colon"
+  },
+  "Loop N Times": {
+    "body": [
+      "loop ${1:count} times:"
+    ],
+    "prefix": "loop",
+    "description": "Loop N times"
+  },
+  "Loop with Index": {
+    "body": [
+      "loop ${1:count} times:",
+      "    print loop_index",
+      "    ${2:# code here}"
+    ],
+    "prefix": "loopi",
+    "description": "Loop with loop_index variable"
+  },
+  "For Each Loop": {
+    "body": [
+      "for each ${1:item} in ${2:list} then",
+      "    ${3:# code here}"
+    ],
+    "prefix": "foreach",
+    "description": "For each loop with 'then'"
+  },
+  "For Each with Colon": {
+    "body": [
+      "for each ${1:item} in ${2:list}:",
+      "    ${3:# code here}"
+    ],
+    "prefix": "foreachc",
+    "description": "For each loop with colon"
+  },
+  "Break": {
+    "body": [
+      "break"
+    ],
+    "prefix": "break",
+    "description": "Break out of a loop"
+  },
+  "Continue": {
+    "body": [
+      "continue"
+    ],
+    "prefix": "continue",
+    "description": "Continue to next iteration"
+  },
+  "Function": {
+    "body": [
+      "function ${1:name}(${2:params}):",
+      "    ${3:# code here}",
+      "    return ${4:value}"
+    ],
+    "prefix": "function",
+    "description": "Define a function"
+  },
+  "Function with Default Parameter": {
+    "body": [
+      "function ${1:name}(${2:param1}, ${3:param2} = ${4:default}):",
+      "    ${5:# code here}",
+      "    return ${6:value}"
+    ],
+    "prefix": "functiondef",
+    "description": "Function with default parameter"
+  },
+  "Return": {
+    "body": [
+      "return ${1:value}"
+    ],
+    "prefix": "return",
+    "description": "Return a value"
+  },
+  "Return Multiple": {
+    "body": [
+      "return ${1:value1}, ${2:value2}, ${3:value3}"
+    ],
+    "prefix": "returnm",
+    "description": "Return multiple values"
+  },
+  "Try-Catch": {
+    "body": [
+      "try:",
+      "    ${1:# code that might fail}",
+      "catch:",
+      "    ${2:# handle error}"
+    ],
+    "prefix": "try",
+    "description": "Try-catch error handling"
+  },
+  "Try-Catch with Error Variable": {
+    "body": [
+      "try:",
+      "    ${1:# code that might fail}",
+      "catch ${2:error}:",
+      "    print \"Error:\", ${2:error}"
+    ],
+    "prefix": "trye",
+    "description": "Try-catch with error variable"
+  },
+  "Throw Error": {
+    "body": [
+      "throw \"${1:error message}\""
+    ],
+    "prefix": "throw",
+    "description": "Throw an error"
+  },
+  "Wait": {
+    "body": [
+      "wait ${1:time} seconds"
+    ],
+    "prefix": "wait",
+    "description": "Wait for specified seconds"
+  },
+  "Read File": {
+    "body": [
+      "let ${1:variable} be read file \"${2:filename.txt}\""
+    ],
+    "prefix": "readfile",
+    "description": "Read contents from a file"
+  },
+  "Write File": {
+    "body": [
+      "write \"${1:content}\" to file \"${2:filename.txt}\""
+    ],
+    "prefix": "writefile",
+    "description": "Write content to a file"
+  },
+  "Append File": {
+    "body": [
+      "append \"${1:content}\" to file \"${2:filename.txt}\""
+    ],
+    "prefix": "appendfile",
+    "description": "Append content to a file"
+  },
+  "Random Number": {
+    "body": [
+      "random(${2:min}, ${3:max})"
+    ],
+    "prefix": "random",
+    "description": "Generate random integer"
+  },
+  "Random Choice": {
+    "body": [
+      "choice(${2:list})"
+    ],
+    "prefix": "choice",
+    "description": "Random choice from list"
+  },
+  "Random Float": {
+    "body": [
+      "uniform(${2:min}, ${3:max})"
+    ],
+    "prefix": "uniform",
+    "description": "Random float between min and max"
+  },
+  "Current Time": {
+    "body": [
+      "current_time()"
+    ],
+    "prefix": "time",
+    "description": "Get current time"
+  },
+  "Current Date": {
+    "body": [
+      "current_date()"
+    ],
+    "prefix": "date",
+    "description": "Get current date"
+  },
+  "Current DateTime": {
+    "body": [
+      "current_datetime()"
+    ],
+    "prefix": "datetime",
+    "description": "Get current date and time"
+  },
+  "Timestamp": {
+    "body": [
+      "timestamp()"
+    ],
+    "prefix": "timestamp",
+    "description": "Get Unix timestamp"
+  },
+  "List": {
+    "body": [
+      "let ${1:list_name} be [${2:item1}, ${3:item2}, ${4:item3}]"
+    ],
+    "prefix": "list",
+    "description": "Create a list"
+  },
+  "Empty List": {
+    "body": [
+      "let ${1:list_name} be []"
+    ],
+    "prefix": "listempty",
+    "description": "Create an empty list"
+  },
+  "List Append": {
+    "body": [
+      "${1:list}.append(${2:item})"
+    ],
+    "prefix": "append",
+    "description": "Append item to list"
+  },
+  "List Remove": {
+    "body": [
+      "${1:list}.remove(${2:item})"
+    ],
+    "prefix": "remove",
+    "description": "Remove item from list"
+  },
+  "List Pop": {
+    "body": [
+      "let ${1:item} be ${2:list}.pop()"
+    ],
+    "prefix": "pop",
+    "description": "Pop last item from list"
+  },
+  "List Sort": {
+    "body": [
+      "${1:list}.sort()"
+    ],
+    "prefix": "sort",
+    "description": "Sort a list"
+  },
+  "List Reverse": {
+    "body": [
+      "${1:list}.reverse()"
+    ],
+    "prefix": "reverse",
+    "description": "Reverse a list"
+  },
+  "String Upper": {
+    "body": [
+      "let ${1:result} be ${2:string}.upper()"
+    ],
+    "prefix": "upper",
+    "description": "Convert string to uppercase"
+  },
+  "String Lower": {
+    "body": [
+      "let ${1:result} be ${2:string}.lower()"
+    ],
+    "prefix": "lower",
+    "description": "Convert string to lowercase"
+  },
+  "String Split": {
+    "body": [
+      "let ${1:result} be ${2:string}.split(\"${3:delimiter}\")"
+    ],
+    "prefix": "split",
+    "description": "Split string into list"
+  },
+  "String Replace": {
+    "body": [
+      "let ${1:result} be ${2:string}.replace(\"${3:old}\", \"${4:new}\")"
+    ],
+    "prefix": "replace",
+    "description": "Replace in string"
+  },
+  "String Strip": {
+    "body": [
+      "let ${1:result} be ${2:string}.strip()"
+    ],
+    "prefix": "strip",
+    "description": "Remove whitespace from string"
+  },
+  "Dictionary": {
+    "body": [
+      "let ${1:dict_name} be {\"${2:key}\": ${3:value}, \"${4:key2}\": ${5:value2}}"
+    ],
+    "prefix": "dict",
+    "description": "Create a dictionary"
+  },
+  "Range": {
+    "body": [
+      "range(${1:stop})"
+    ],
+    "prefix": "range",
+    "description": "Generate range of numbers"
+  },
+  "Range with Start": {
+    "body": [
+      "range(${1:start}, ${2:stop})"
+    ],
+    "prefix": "ranges",
+    "description": "Generate range with start and stop"
+  },
+  "Length": {
+    "body": [
+      "len(${1:object})"
+    ],
+    "prefix": "len",
+    "description": "Get length of list or string"
+  },
+  "Convert to Int": {
+    "body": [
+      "int(${1:value})"
+    ],
+    "prefix": "int",
+    "description": "Convert to integer"
+  },
+  "Convert to Float": {
+    "body": [
+      "float(${1:value})"
+    ],
+    "prefix": "float",
+    "description": "Convert to float"
+  },
+  "Convert to String": {
+    "body": [
+      "str(${1:value})"
+    ],
+    "prefix": "str",
+    "description": "Convert to string"
+  },
+  "Sorted": {
+    "body": [
+      "let ${1:result} be sorted(${2:list})"
+    ],
+    "prefix": "sorted",
+    "description": "Return sorted copy of list"
+  },
+  "Sum": {
+    "body": [
+      "let ${1:total} be sum(${2:list})"
+    ],
+    "prefix": "sum",
+    "description": "Sum all values in list"
+  },
+  "Max": {
+    "body": [
+      "let ${1:maximum} be max(${2:list})"
+    ],
+    "prefix": "max",
+    "description": "Get maximum value"
+  },
+  "Min": {
+    "body": [
+      "let ${1:minimum} be min(${2:list})"
+    ],
+    "prefix": "min",
+    "description": "Get minimum value"
+  },
+  "Absolute": {
+    "body": [
+      "abs(${1:number})"
+    ],
+    "prefix": "abs",
+    "description": "Get absolute value"
+  },
+  "Round": {
+    "body": [
+      "round(${1:number})"
+    ],
+    "prefix": "round",
+    "description": "Round a number"
+  },
+  "Augmented Add": {
+    "body": [
+      "${1:variable} += ${2:value}"
+    ],
+    "prefix": "+=",
+    "description": "Add and assign"
+  },
+  "Augmented Subtract": {
+    "body": [
+      "${1:variable} -= ${2:value}"
+    ],
+    "prefix": "-=",
+    "description": "Subtract and assign"
+  },
+  "Augmented Multiply": {
+    "body": [
+      "${1:variable} *= ${2:value}"
+    ],
+    "prefix": "*=",
+    "description": "Multiply and assign"
+  },
+  "Augmented Divide": {
+    "body": [
+      "${1:variable} /= ${2:value}"
+    ],
+    "prefix": "/=",
+    "description": "Divide and assign"
+  },
+  "Create Window": {
+    "body": [
+      "createWindow(${1:800}, ${2:600}, \"${3:My Window}\")"
+    ],
+    "prefix": "createWindow",
+    "description": "Create a window"
+  },
+  "Create Window Full": {
+    "body": [
+      "createWindow(${1:800}, ${2:600}, \"${3:My Window}\", ${4:true}, ${5:true}, ${6:true})"
+    ],
+    "prefix": "createWindowFull",
+    "description": "Create window with resizable, alwaysOnTop, canMaximize options"
+  },
+  "Set Window Title": {
+    "body": [
+      "setWindowTitle(\"${1:New Title}\")"
+    ],
+    "prefix": "setWindowTitle",
+    "description": "Set window title"
+  },
+  "Set Window Size": {
+    "body": [
+      "setWindowSize(${1:width}, ${2:height})"
+    ],
+    "prefix": "setWindowSize",
+    "description": "Set window size"
+  },
+  "Set Background": {
+    "body": [
+      "setBackground(\"${1:lightblue}\")"
+    ],
+    "prefix": "setBackground",
+    "description": "Set window background color"
+  },
+  "Draw Circle": {
+    "body": [
+      "drawCircle(${1:x}, ${2:y}, ${3:radius})"
+    ],
+    "prefix": "drawCircle",
+    "description": "Draw a circle"
+  },
+  "Draw Circle Full": {
+    "body": [
+      "drawCircle(${1:x}, ${2:y}, ${3:radius}, \"${4:black}\", \"${5:red}\")"
+    ],
+    "prefix": "drawCircleFull",
+    "description": "Draw circle with color and fill"
+  },
+  "Draw Rectangle": {
+    "body": [
+      "drawRectangle(${1:x1}, ${2:y1}, ${3:x2}, ${4:y2})"
+    ],
+    "prefix": "drawRectangle",
+    "description": "Draw a rectangle"
+  },
+  "Draw Rectangle Full": {
+    "body": [
+      "drawRectangle(${1:x1}, ${2:y1}, ${3:x2}, ${4:y2}, \"${5:black}\", \"${6:blue}\")"
+    ],
+    "prefix": "drawRectangleFull",
+    "description": "Draw rectangle with color and fill"
+  },
+  "Draw Line": {
+    "body": [
+      "drawLine(${1:x1}, ${2:y1}, ${3:x2}, ${4:y2})"
+    ],
+    "prefix": "drawLine",
+    "description": "Draw a line"
+  },
+  "Draw Line Full": {
+    "body": [
+      "drawLine(${1:x1}, ${2:y1}, ${3:x2}, ${4:y2}, \"${5:black}\", ${6:2})"
+    ],
+    "prefix": "drawLineFull",
+    "description": "Draw line with color and width"
+  },
+  "Draw Text": {
+    "body": [
+      "drawText(${1:x}, ${2:y}, \"${3:text}\")"
+    ],
+    "prefix": "drawText",
+    "description": "Draw text on canvas"
+  },
+  "Draw Text Full": {
+    "body": [
+      "drawText(${1:x}, ${2:y}, \"${3:text}\", \"${4:black}\", ${5:12})"
+    ],
+    "prefix": "drawTextFull",
+    "description": "Draw text with color and font size"
+  },
+  "Load Image": {
+    "body": [
+      "loadImage(\"${1:image.png}\", ${2:x}, ${3:y})"
+    ],
+    "prefix": "loadImage",
+    "description": "Load and display an image"
+  },
+  "Load Image Resized": {
+    "body": [
+      "loadImage(\"${1:image.png}\", ${2:x}, ${3:y}, ${4:width}, ${5:height})"
+    ],
+    "prefix": "loadImageResized",
+    "description": "Load image with custom size"
+  },
+  "Clear Window": {
+    "body": [
+      "clearWindow()"
+    ],
+    "prefix": "clearWindow",
+    "description": "Clear all drawn objects"
+  },
+  "Update Window": {
+    "body": [
+      "updateWindow()"
+    ],
+    "prefix": "updateWindow",
+    "description": "Update window (for animations)"
+  },
+  "Show Window": {
+    "body": [
+      "showWindow()"
+    ],
+    "prefix": "showWindow",
+    "description": "Display window and keep it open"
+  },
+  "Close Window": {
+    "body": [
+      "closeWindow()"
+    ],
+    "prefix": "closeWindow",
+    "description": "Close the window"
+  },
+  "Set Window Icon": {
+    "body": [
+      "setWindowIcon(\"${1:icon.ico}\")"
+    ],
+    "prefix": "setWindowIcon",
+    "description": "Set window icon"
+  },
+  "Remove Window Icon": {
+    "body": [
+      "removeWindowIcon()"
+    ],
+    "prefix": "removeWindowIcon",
+    "description": "Remove window icon"
+  },
+  "On Key Down": {
+    "body": [
+      "onKeyDown(\"${1:space}\", ${2:functionName})"
+    ],
+    "prefix": "onKeyDown",
+    "description": "Register key press callback"
+  },
+  "On Key Up": {
+    "body": [
+      "onKeyUp(\"${1:space}\", ${2:functionName})"
+    ],
+    "prefix": "onKeyUp",
+    "description": "Register key release callback"
+  },
+  "Key States": {
+    "body": [
+      "keyStates[\"${1:key}\"]"
+    ],
+    "prefix": "keyStates",
+    "description": "Check if key is currently pressed"
+  },
+  "Simple Window": {
+    "body": [
+      "createWindow(${1:800}, ${2:600}, \"${3:My Window}\")",
+      "setBackground(\"${4:white}\")",
+      "",
+      "${5:# Draw your graphics here}",
+      "",
+      "showWindow()"
+    ],
+    "prefix": "simpleWindow",
+    "description": "Simple window template"
+  },
+  "Animated Window": {
+    "body": [
+      "createWindow(${1:800}, ${2:600}, \"${3:Animation}\")",
+      "setBackground(\"white\")",
+      "",
+      "let x be 0",
+      "",
+      "loop ${4:100} times:",
+      "    clearWindow()",
+      "    drawCircle(x, ${5:300}, ${6:20}, \"black\", \"red\")",
+      "    x += ${7:5}",
+      "    updateWindow()",
+      "    wait 0.05 seconds",
+      "",
+      "showWindow()"
+    ],
+    "prefix": "animatedWindow",
+    "description": "Animated window template"
+  },
+  "Keyboard Controlled": {
+    "body": [
+      "let x be 400",
+      "let y be 300",
+      "",
+      "function moveLeft():",
+      "    x -= 10",
+      "",
+      "function moveRight():",
+      "    x += 10",
+      "",
+      "function moveUp():",
+      "    y -= 10",
+      "",
+      "function moveDown():",
+      "    y += 10",
+      "",
+      "createWindow(800, 600, \"Keyboard Control\")",
+      "setBackground(\"white\")",
+      "",
+      "onKeyDown(\"Left\", moveLeft)",
+      "onKeyDown(\"Right\", moveRight)",
+      "onKeyDown(\"Up\", moveUp)",
+      "onKeyDown(\"Down\", moveDown)",
+      "",
+      "showWindow()"
+    ],
+    "prefix": "keyboardControl",
+    "description": "Keyboard controlled object template"
+  },
+  "Complete Program Template": {
+    "body": [
+      "# ${1:Program Name}",
+      "# Author: ${2:Your Name}",
+      "# Date: ${3:CURRENT_DATE}",
+      "",
+      "# Main code",
+      "function main():",
+      "    ${4:# your code here}",
+      "    ",
+      "",
+      "# Run the program",
+      "main()"
+    ],
+    "prefix": "template",
+    "description": "Complete program template"
+  },
+  "Number Guessing Game": {
+    "body": [
+      "# Number Guessing Game",
+      "let secret be random(1, 100)",
+      "let attempts be 0",
+      "",
+      "print \"Guess the number between 1 and 100!\"",
+      "",
+      "while attempts < 10 then",
+      "    let guess_str be input(\"Your guess: \")",
+      "    let guess be int(guess_str)",
+      "    attempts += 1",
+      "    ",
+      "    if guess is equal to secret then",
+      "        print \"Correct! You won in {attempts} attempts!\"",
+      "        break",
+      "    elif guess greater than secret then",
+      "        print \"Too high!\"",
+      "    else",
+      "        print \"Too low!\""
+    ],
+    "prefix": "game",
+    "description": "Number guessing game template"
+  }
+}

@@ -839,3 +839,34 @@ fn binary_prints_no_timing_without_the_flag() {
         .expect("run ez binary");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("Time took to execute"));
 }
+
+#[test]
+fn augmented_assignment_fast_path_matches_general_path() {
+    let out = run(
+        "let x be 0\nloop 5 times:\n    x += 2\nx -= 1\nx *= 3\nprint(x)\n\
+         let s be \"a\"\ns += \"b\"\nprint(s)\n\
+         let xs be [1]\nxs += [2]\nprint(xs)\n",
+    );
+    assert_eq!(out, "27\nab\n[1, 2]\n");
+}
+
+#[test]
+fn augmented_assignment_updates_outer_variable_from_function_and_loop() {
+    let out = run(
+        "let total be 0\nfunction add(n):\n    total += n\nadd(4)\nadd(6)\n\
+         for each i in [1, 2, 3]:\n    total += i\nprint(total)\n",
+    );
+    assert_eq!(out, "16\n");
+}
+
+#[test]
+fn augmented_assignment_on_undefined_variable_still_errors() {
+    let e = run_err("x += 1");
+    assert_eq!(e.code, diagnostics::code::UNDEFINED_VARIABLE);
+}
+
+#[test]
+fn loop_index_still_counts_from_zero_each_iteration() {
+    let out = run("loop 3 times:\n    print(loop_index)\n");
+    assert_eq!(out, "0\n1\n2\n");
+}

@@ -15,3 +15,6 @@ Extension/*.vsix
 .idea/
 *.swp
 .DS_Store
+
+# Patches
+*.patch

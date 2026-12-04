@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
 use std::rc::Rc;
 use std::time::Duration;
@@ -55,8 +56,33 @@ fn unwrap_flow(f: Flow) -> EzErr {
 
 // --- environments ---------------------------------------------------------
 
+/// A small, fast, non-cryptographic hasher (FxHash-style) for variable
+/// names. The default SipHash is DoS-resistant but several times slower
+/// on short keys, and a scripting language's scopes do not need that.
+#[derive(Default, Clone, Copy)]
+pub struct NameHasher(u64);
+
+impl Hasher for NameHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        // The multiply leaves the best-mixed bits at the top; the table
+        // indexes with the bottom, so rotate them down.
+        self.0.rotate_left(26)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b))
+                .wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+}
+
+type NameMap<V> = HashMap<String, V, BuildHasherDefault<NameHasher>>;
+
 pub struct Env {
-    vars: HashMap<String, Value>,
+    vars: NameMap<Value>,
     parent: Option<Rc<RefCell<Env>>>,
     /// Block environments (loop scopes) are skipped by `let` when
     /// defining a new variable, so loop variables stay loop-local.
@@ -66,7 +92,7 @@ pub struct Env {
 impl Env {
     pub fn new() -> Rc<RefCell<Env>> {
         Rc::new(RefCell::new(Env {
-            vars: HashMap::new(),
+            vars: NameMap::default(),
             parent: None,
             is_block: false,
         }))
@@ -74,7 +100,7 @@ impl Env {
 
     pub fn new_scope(parent: &Rc<RefCell<Env>>) -> Rc<RefCell<Env>> {
         Rc::new(RefCell::new(Env {
-            vars: HashMap::new(),
+            vars: NameMap::default(),
             parent: Some(parent.clone()),
             is_block: false,
         }))
@@ -82,48 +108,81 @@ impl Env {
 
     pub fn new_block(parent: &Rc<RefCell<Env>>) -> Rc<RefCell<Env>> {
         Rc::new(RefCell::new(Env {
-            vars: HashMap::new(),
+            vars: NameMap::default(),
             parent: Some(parent.clone()),
             is_block: true,
         }))
     }
 
     pub fn get(env: &Rc<RefCell<Env>>, name: &str) -> Option<Value> {
-        let mut cur = env.clone();
-        loop {
-            if let Some(v) = cur.borrow().vars.get(name) {
-                return Some(v.clone());
-            }
-            let parent = cur.borrow().parent.clone();
-            match parent {
-                Some(p) => cur = p,
-                None => return None,
-            }
+        let e = env.borrow();
+        if let Some(v) = e.vars.get(name) {
+            return Some(v.clone());
+        }
+        match &e.parent {
+            Some(parent) => Env::get(parent, name),
+            None => None,
+        }
+    }
+
+    /// Update an existing binding in place (one lookup, no allocation);
+    /// hands the value back when there is no such binding.
+    fn try_assign(env: &Rc<RefCell<Env>>, name: &str, value: Value) -> Result<(), Value> {
+        let mut e = env.borrow_mut();
+        if let Some(slot) = e.vars.get_mut(name) {
+            *slot = value;
+            return Ok(());
+        }
+        match &e.parent {
+            Some(parent) => Env::try_assign(parent, name, value),
+            None => Err(value),
         }
     }
 
     /// Update an existing binding; returns false when there is none.
     pub fn assign_existing(env: &Rc<RefCell<Env>>, name: &str, value: Value) -> bool {
-        let mut cur = env.clone();
-        loop {
-            if cur.borrow().vars.contains_key(name) {
-                cur.borrow_mut().vars.insert(name.to_string(), value.clone());
-                return true;
+        Env::try_assign(env, name, value).is_ok()
+    }
+
+    /// Fast path for `name += n`, `name -= n`, `name *= n` when the
+    /// variable already holds a number: updates it in place. Returns
+    /// false (and changes nothing) for any other case, so the caller
+    /// falls back to the general path and its error handling.
+    pub fn bump_number(env: &Rc<RefCell<Env>>, name: &str, op: BinOp, rhs: f64) -> bool {
+        let mut e = env.borrow_mut();
+        if let Some(slot) = e.vars.get_mut(name) {
+            if let Value::Number(n) = slot {
+                match op {
+                    BinOp::Add => {
+                        *n += rhs;
+                        return true;
+                    }
+                    BinOp::Sub => {
+                        *n -= rhs;
+                        return true;
+                    }
+                    BinOp::Mul => {
+                        *n *= rhs;
+                        return true;
+                    }
+                    _ => return false,
+                }
             }
-            let parent = cur.borrow().parent.clone();
-            match parent {
-                Some(p) => cur = p,
-                None => return false,
-            }
+            return false;
+        }
+        match &e.parent {
+            Some(parent) => Env::bump_number(parent, name, op, rhs),
+            None => false,
         }
     }
 
     /// `let`: update the nearest existing binding, otherwise define in
     /// the nearest function/global (non-block) environment.
     pub fn define(env: &Rc<RefCell<Env>>, name: &str, value: Value) {
-        if Env::assign_existing(env, name, value.clone()) {
-            return;
-        }
+        let value = match Env::try_assign(env, name, value) {
+            Ok(()) => return,
+            Err(value) => value,
+        };
         let mut cur = env.clone();
         while cur.borrow().is_block {
             let parent = cur.borrow().parent.clone().unwrap();
@@ -133,8 +192,15 @@ impl Env {
     }
 
     /// Define directly in this environment (catch variable, loop vars).
+    /// Re-defining an existing name (every loop iteration) reuses its
+    /// slot instead of allocating a new key.
     pub fn define_local(env: &Rc<RefCell<Env>>, name: &str, value: Value) {
-        env.borrow_mut().vars.insert(name.to_string(), value);
+        let mut e = env.borrow_mut();
+        if let Some(slot) = e.vars.get_mut(name) {
+            *slot = value;
+        } else {
+            e.vars.insert(name.to_string(), value);
+        }
     }
 }
 
@@ -215,6 +281,12 @@ impl<'a> Interp<'a> {
             }
             StmtKind::AugAssign { target, op, value } => {
                 let rhs = self.eval(value, env)?;
+                // Fast path: `x += 1` on a number updates it in place.
+                if let (LetTarget::Vars(names), Value::Number(r)) = (target, &rhs) {
+                    if names.len() == 1 && Env::bump_number(env, &names[0], *op, *r) {
+                        return Ok(Value::Null);
+                    }
+                }
                 let current = self
                     .read_target(target, stmt.line, env)
                     .map_err(err)?;

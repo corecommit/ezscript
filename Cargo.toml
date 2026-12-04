@@ -1,25 +1,27 @@
-[package]
-name = "ezscript"
-version = "1.0.0"
+[workspace]
+resolver = "2"
+members = [
+    "crates/ir-span",
+    "crates/ir-diag",
+    "crates/ir-lexer",
+    "crates/ir-parser",
+    "crates/ir-hir",
+    "crates/ir-interp",
+    "crates/ir-mir",
+    "crates/ir-driver",
+]
+
+# Iridium: Lua's syntax, Rust's guarantees.
+# Phase 1: front end + checked-memory interpreter scaffold.
+# Deliberately zero third-party dependencies in Phase 1 (see
+# docs/ARCHITECTURE.md §10) so the whole workspace builds offline;
+# Cranelift etc. enter in their phases.
+
+[workspace.package]
+version = "0.1.0"
 edition = "2021"
-description = "EzScript: a beginner-friendly, English-like interpreted language — native interpreter (ez)"
 license = "MIT"
+authors = ["Iridium contributors"]
 
-# Intentionally no dependencies: the whole interpreter is std-only, so
-# `cargo build` works offline and the binary is fully self-contained.
-[dependencies]
-
-[lib]
-name = "ezscript"
-path = "src/lib.rs"
-
-[[bin]]
-name = "ez"
-path = "src/main.rs"
-
-# Optimise the shipped `ez` binary for speed. (No `panic = "abort"`:
-# main.rs relies on unwinding to report an interpreter crash cleanly.)
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1

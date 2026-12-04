@@ -1,0 +1,341 @@
+//! The `ir` CLI.
+//!
+//!   ir run FILE.ir [--emit=tokens|ast] [--time] [--error-format=json]
+//!                [--color=auto|always|never]
+//!   ir check FILE.ir [--show-modes] ...
+//!   ir explain CODE
+//!   ir version | --version
+//!
+//! Exit codes: 0 success; 1 compile errors; 101 runtime panic (rustc
+//! convention). Programs run on a 512 MB stack thread so deep-but-legal
+//! recursion inside the tree-walking interpreter works.
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match Cli::parse(&args) {
+        Ok(cli) => cli.run(),
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            eprintln!();
+            eprint!("{}", USAGE);
+            ExitCode::from(2)
+        }
+    }
+}
+
+const USAGE: &str = "\
+ir — the Iridium compiler (Phase 2: checked-memory interpreter)
+
+USAGE:
+    ir run FILE.ir [OPTIONS]        type-check, then run in the checked interpreter
+    ir check FILE.ir [OPTIONS]      type-check only
+    ir explain CODE                 long-form explanation of a diagnostic code
+    ir --version | version          print the version
+
+OPTIONS:
+    --emit=tokens|ast|mir           dump tokens / AST / lowered MIR instead of running
+  --backend=tree|mir              execution tier (default tree; mir runs the
+                                  Phase 4 MIR interpreter)
+    --show-modes                    (check) print inferred parameter modes
+    --time                          print per-stage timings to stderr
+    --error-format=json             machine-readable diagnostics (one per line)
+    --color=auto|always|never       terminal colors (default: auto)
+    --deny-warnings                 treat warnings as errors
+
+EXIT CODES:
+    0    success (program ran, or no errors found)
+    1    compile errors (or denied warnings)
+    101  runtime panic (overflow, out-of-range, ...)
+";
+
+#[derive(Debug, PartialEq)]
+enum Command {
+    Run { file: String },
+    Check { file: String },
+    Explain { code: String },
+    Version,
+}
+
+#[derive(Debug)]
+struct Cli {
+    cmd: Command,
+    emit: Option<String>,
+    backend: Backend,
+    show_modes: bool,
+    time: bool,
+    json: bool,
+    color: ir_diag::ColorMode,
+    deny_warnings: bool,
+}
+
+/// Execution tier for `ir run` (Phase 4): the Phase 2 tree-walker
+/// (default; UI snapshots stay pinned to it) or the MIR interpreter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Tree,
+    Mir,
+}
+
+impl Cli {
+    fn parse(args: &[String]) -> Result<Cli, String> {
+        let mut cmd: Option<Command> = None;
+        let mut emit = None;
+        let mut backend = Backend::Tree;
+        let mut show_modes = false;
+        let mut time = false;
+        let mut json = false;
+        let mut color = ir_diag::ColorMode::Auto;
+        let mut deny_warnings = false;
+
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            let arg = a.as_str();
+            match arg {
+                "run" | "check" => {
+                    let file = it
+                        .next()
+                        .ok_or_else(|| format!("`{arg}` needs a file argument"))?
+                        .clone();
+                    cmd = Some(if arg == "run" {
+                        Command::Run { file }
+                    } else {
+                        Command::Check { file }
+                    });
+                }
+                "explain" => {
+                    let code = it
+                        .next()
+                        .ok_or_else(|| "`explain` needs a code like `ir explain IR0382`".to_string())?
+                        .clone();
+                    cmd = Some(Command::Explain { code });
+                }
+                "version" | "--version" | "-V" => cmd = Some(Command::Version),
+                "--show-modes" => show_modes = true,
+                "--time" => time = true,
+                "--error-format=json" => json = true,
+                "--deny-warnings" => deny_warnings = true,
+                _ if arg.starts_with("--emit=") => {
+                    emit = Some(arg["--emit=".len()..].to_string());
+                }
+                "--backend=mir" => backend = Backend::Mir,
+                "--backend=tree" => backend = Backend::Tree,
+                _ if arg.starts_with("--color=") => {
+                    color = match &arg["--color=".len()..] {
+                        "auto" => ir_diag::ColorMode::Auto,
+                        "always" => ir_diag::ColorMode::Always,
+                        "never" => ir_diag::ColorMode::Never,
+                        other => return Err(format!("unknown color mode `{other}`")),
+                    };
+                }
+                other => return Err(format!("unknown option `{other}`")),
+            }
+        }
+
+        let cmd = cmd.ok_or("no command given")?;
+        Ok(Cli { cmd, emit, backend, show_modes, time, json, color, deny_warnings })
+    }
+
+    fn run(self) -> ExitCode {
+        match &self.cmd {
+            Command::Version => {
+                println!("ir {} (phase 2: checked-memory interpreter)", env!("CARGO_PKG_VERSION"));
+                ExitCode::SUCCESS
+            }
+            Command::Explain { code } => self.explain(code),
+            Command::Check { file } => self.compile_and(FilePurpose::Check, file),
+            Command::Run { file } => self.compile_and(FilePurpose::Run, file),
+        }
+    }
+
+    fn explain(&self, code: &str) -> ExitCode {
+        match ir_diag::explain::explain(code) {
+            Some(text) => {
+                println!("{code}:");
+                println!();
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("error: unknown diagnostic code `{code}`");
+                let all = ir_diag::explain::all_codes().join(", ");
+                eprintln!("known codes: {all}");
+                ExitCode::from(2)
+            }
+        }
+    }
+
+    fn compile_and(&self, purpose: FilePurpose, path: &str) -> ExitCode {
+        let t0 = std::time::Instant::now();
+        let src = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: cannot read {path}: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        let read_t = t0.elapsed();
+
+        // pipeline: lex -> parse -> analyze -> (run)
+        let mut sm = ir_span::SourceMap::new();
+        let file = sm.load(path, &src);
+        let (toks, mut diags) = ir_lexer::tokenize(file, &src);
+        let lex_t = std::time::Instant::now();
+
+        let (chunk, pdiags) = ir_parser::parse(toks.clone());
+        diags.extend(pdiags);
+        let parse_t = std::time::Instant::now();
+
+        if self.emit.as_deref() == Some("tokens") {
+            for t in &toks {
+                let (l, c) = sm.get(file).map(|f| f.line_col(t.span.lo)).unwrap_or((0, 0));
+                println!("{l:>4}:{c:<3} {:?}", t.tok);
+            }
+            return ExitCode::SUCCESS;
+        }
+        if self.emit.as_deref() == Some("ast") {
+            println!("{chunk:#?}");
+            return ExitCode::SUCCESS;
+        }
+
+        let analysis = ir_hir::analyze(&chunk, file);
+        diags.extend(analysis.diags.clone());
+
+        // MIR: lower + ownership analyses (IR0384 partial moves,
+        // IR0390 definite init, IR0502 iterator invalidation). Only
+        // when the front end is clean — lowering assumes a valid HIR.
+        let mir_analyze_t = std::time::Instant::now();
+        let mut mir_dump: Option<String> = None;
+        if !diags.iter().any(|d| d.level != ir_diag::Level::Warning) {
+            let mir = ir_mir::lower::lower_program(&analysis);
+            diags.extend(ir_mir::analysis::analyze(&mir));
+            if self.emit.as_deref() == Some("mir") {
+                mir_dump = Some(ir_mir::printer::print_program(&mir));
+            }
+        }
+        let analyze_t = mir_analyze_t;
+        let _ = analyze_t;
+
+        if self.time {
+            eprintln!("timing: read {read_t:?} | lex {lex_t:?}... internal");
+        }
+
+        if let Some(text) = mir_dump {
+            print!("{text}");
+        }
+
+        // fatal compile errors?
+        let has_errors = diags.iter().any(|d| d.level != ir_diag::Level::Warning);
+        let denied = self.deny_warnings
+            && diags.iter().any(|d| d.level == ir_diag::Level::Warning);
+        if has_errors || denied {
+            self.print_diags(&diags, &sm);
+            return ExitCode::FAILURE;
+        }
+        if !diags.is_empty() {
+            self.print_diags(&diags, &sm);
+        }
+
+        // --show-modes
+        if self.show_modes {
+            self.print_modes(&analysis);
+        }
+
+        if self.time {
+            eprintln!(
+                "timing: read {read_t:?} | lex+parse {parse_t:?}... | analyze {analyze_t:?}..."
+            );
+        }
+
+        if purpose == FilePurpose::Check {
+            if self.time {
+                let total = t0.elapsed();
+                eprintln!("timing: total {total:?}");
+            }
+            return ExitCode::SUCCESS;
+        }
+
+        // run on a big-stack thread; the analysis moves into it
+        let backend = self.backend;
+        let out = std::thread::Builder::new()
+            .stack_size(512 * 1024 * 1024)
+            .spawn(move || {
+                let print = |line: &str| {
+                    // a closed pipe (e.g. `ir run x.ir | head`) is not a
+                    // crash: stop printing and let the run finish
+                    use std::io::Write;
+                    let mut o = std::io::stdout();
+                    if writeln!(o, "{line}").is_err() {
+                        return;
+                    }
+                };
+                match backend {
+                    Backend::Tree => ir_interp::run(&analysis, file, print),
+                    Backend::Mir => {
+                        let mir = ir_mir::lower::lower_program(&analysis);
+                        match ir_mir::interp::run(&mir, &analysis, &mut |l: &str| print(l)) {
+                            ir_mir::interp::Outcome::Ok => ir_interp::Outcome::Ok,
+                            ir_mir::interp::Outcome::Panic(d) => ir_interp::Outcome::Panic(d),
+                        }
+                    }
+                }
+            })
+            .expect("spawn runner thread");
+        let run_t = std::time::Instant::now();
+        // both backends report the same Outcome shape
+        match out.join().expect("runner thread") {
+            ir_interp::Outcome::Ok => {
+                if self.time {
+                    eprintln!("timing: run {run_t:?}... total {:?}", t0.elapsed());
+                }
+                ExitCode::SUCCESS
+            }
+            ir_interp::Outcome::Panic(d) => {
+                let mut all = vec![d];
+                self.print_diags(&all, &sm);
+                ExitCode::from(101)
+            }
+        }
+    }
+
+    /// Diagnostics go to stderr (rustc convention), program output to
+    /// stdout — so pipes and CI logs behave like a real compiler.
+    fn print_diags(&self, diags: &[ir_diag::Diagnostic], sm: &ir_span::SourceMap) {
+        let mut out = String::new();
+        if self.json {
+            for d in diags {
+                out.push_str(&ir_diag::json::render_json(d, sm));
+            }
+        } else {
+            out.push_str(&ir_diag::render_all(diags, sm, self.color));
+        }
+        eprint!("{out}");
+    }
+
+    fn print_modes(&self, an: &ir_hir::Analysis) {
+        println!("inferred parameter modes:");
+        for f in &an.program.funcs {
+            if f.param_modes.is_empty() && !f.params.is_empty() {
+                continue;
+            }
+            let params = f
+                .params
+                .iter()
+                .zip(f.param_modes.iter())
+                .map(|(p, m)| {
+                    let name = &f.locals[*p].name;
+                    format!("  {name}: {}", m.name())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            println!("  {}:\n{}", f.name, params);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum FilePurpose {
+    Check,
+    Run,
+}

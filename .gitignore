@@ -1,20 +1,3 @@
-# Rust build output
 /target
-
-# Python leftovers (the interpreter was native since 1.0.0)
-__pycache__/
-*.pyc
-
-# VS Code extension
-Extension/node_modules/
-Extension/*.vsix
-.vscode-test/
-
-# Editors and OS
-.vscode/
-.idea/
-*.swp
-.DS_Store
-
-# Patches
-*.patch
+Cargo.lock
+core

@@ -1,128 +1,117 @@
 # Changelog
 
-## [Unreleased]
+## 0.1.0 — Phase 4: MIR interpreter + differential testing
 
 ### Added
-- `ez --time` / `-t` prints `Time took to execute: ...` to stderr after a run
-- VS Code: Run button in the editor title bar and a status bar item;
-  `ezscript.showExecutionTime` setting
-- Zed: "EzScript: Run file" task and a keybind snippet (`Zed/keymap.json`)
-
-### Changed
-- Interpreter speed: variable assignment no longer allocates, scope
-  lookups no longer clone `Rc`s, names use a faster hasher, `x += n` on a
-  number updates in place, `Flow::Error` is boxed, and the release
-  profile uses fat LTO with one codegen unit
-- The Arch package version now comes from `Cargo.toml`; its release
-  number is `EZSCRIPT_PKGREL` (CI: the workflow run number)
-
-### Added (packaging)
-- CI publishes a pacman repository (`ezscript.db` + package) to GitHub
-  Pages, so `pacman -Syu` updates the package
-
-### Removed
-- macOS release binaries and all macOS references (workflow, docs, keybinding)
-
-## [1.0.0] - 2026-12-03
-
-The interpreter is now **fully native** — no Python involved.
-
-### Changed
-- The interpreter is the Rust `ez` binary (crate at the repository
-  root); the Python interpreter (`Interpreter/ezscript.py`, the
-  `ezscript_lang` package and its test suite) was removed
-- The interpreter command is now `ez main.ez` (previously
-  `python Interpreter/ezscript.py main.ez`)
-- Whole numbers print without a trailing `.0`: `8 / 2` prints `4`
-  (the Python interpreter printed `4.0`)
-- Dictionary display is EzScript-native: `{"a": 1}`
-
-### Added
-- **Rustc-style diagnostics**: every error has a stable code
-  (`EZ002`), a message, an underlined span in the source line and a
-  `help:` hint on how to fix it; several parse errors are reported in
-  one run (recovery between statements) with a rustc-style summary;
-  `ez --explain <CODE>` prints the long-form explanation of any code
-  (catalog: `docs/ERRORS.md`)
-- **Interactive REPL** (`ez` with no file): statements run on Enter,
-  blocks finish with an empty line, lone expressions echo their value,
-  `help` prints a quick reference
-- **Dictionaries**: literals (single- and multi-line), indexing,
-  `len`, `keys`, `values`, `contains`, `get`, `remove`
-- **Methods**: strings (`upper`, `lower`, `trim`, `split`,
-  `contains`, `starts_with`, `ends_with`, `replace`), lists (`append`,
-  `pop`, `insert`, `remove`, `index`, `count`, `contains`, `reverse`,
-  `sort`, `join`), dictionaries (`keys`, `values`, `contains`, `get`,
-  `remove`) — mutating methods change the variable in place, and
-  `sort`/`reverse` also return the list so chains like
-  `words.split().sort().join(", ")` work
-- **Index assignment**: `let items[0] be 9` and `let d["k"] be v`
-  (dictionaries add the key), plus `items[0] += 1` — this was a
-  top gap in the old interpreter
-- **`in` / `not in`** operators (lists, substrings, dictionary keys)
-  and **chained comparisons** (`1 less than x less than 10`, each
-  operand evaluated once)
-- New built-ins: `type`, `sorted`; `--color auto/always/never`,
-  `--version`, `--help`
-- **GitHub Actions workflow**: tests on every push/PR; release
-  binaries for Windows (`ez-windows-x86_64.exe`) and Linux on
-  every `v*` tag, attached to a GitHub Release
-- Docs: `docs/USAGE.md` (the complete `ez main.ez` guide), `docs/ERRORS.md`
-  (the error catalog), refreshed `docs/ROADMAP.md`
-- Example updates: `strings.ez` (methods), `lists_dicts.ez`
-  (dictionaries, methods, index assignment), new `errors.ez`
-- Test suite: 68 tests, including end-to-end runs of `Examples/`
-  through the binary
+- ir-mir/src/interp.rs: executes the lowered MIR with the exact
+  checked-memory semantics of the tree-walker (same values, same
+  panic texts, same OOB/append rules, same budgets)
+- `ir run --backend=tree|mir` (default tree; UI snapshots pinned to
+  the tree-walker)
+- differential test suite (tests/diff_backends.rs): every UI
+  run-pass/panics case and every example must produce byte-identical
+  stdout/stderr/exit codes on both backends
+- fuzz smoke now diffs both backends on every clean program
 
 ### Fixed
-- Multi-line `[...]` / `{...}` literals now parse in the native
-  interpreter (matched the Python behavior after the examples
-  exposed the gap)
-- `return` no longer swallows the next statement's tokens when
-  bracketed expressions span lines
+- MIR: finish() overwrote function bodies sealed by explicit returns
+  (bodies lowered to nothing); loop-exit placeholder self-loops hung
+  programs (sieve); borrowing uses (#xs, copy, comparisons, reads,
+  read-mode args) wrongly moved; plain function calls failed to
+  resolve (IR0304)
+- HIR: `local function f` could not recurse (body saw a blank scope);
+  local-function FnInfos were re-pushed per analysis round desyncing
+  function ids; recursion.ir had silently failed since Phase 2 (its
+  snapshot recorded the compile error as expected output) — now runs
+- IR0384: whole-record reads count as uses of a partially-moved record
 
-### Removed
-- The Python interpreter and its 71-test suite (git history keeps
-  them; see `docs/IMPROVEMENTS.md` for what the review found)
-- The graphics API is not yet available natively: calling
-  `createWindow`, `drawCircle`, `onKeyDown`, `keyStates`, ... raises
-  `EZ023` with a pointer to the plan (`docs/ROADMAP.md`)
 
-## [0.3.0] - 2026-12-03
-- Interpreter restructured into the `ezscript_lang` package; 16
-  confirmed bugs fixed (string concatenation of two literals, `**=`,
-  natural-language operators corrupting strings, escape order,
-  nested `loop_index`, brackets in strings, ...); interpolation in
-  every string literal and inside placeholders; 71-test suite;
-  working VS Code extension (`extension.js` was missing from the
-  repository); Rust starter interpreter in `native/` — see
-  `docs/IMPROVEMENTS.md` in the 0.3.0 tree for the full review
+## 0.1.0 — Phase 3: MIR (lowering, drop elaboration, ownership analyses)
 
-## [0.2.3] - 2025-12-30
-- `print "hi"` changed to `print("Hi")`; `broadcast` removed;
-  `set <variable> to <string>` removed; snippet fixes
+### Added
+- ir-mir crate: place-based MIR (CFG basic blocks, single-def temps,
+  Copy/Move operands), HIR→MIR lowering for all structured control
+  flow, drop elaboration (scope exits, loop bodies, break/continue/
+  return), `--emit=mir` dump
+- IR0390 definite initialization: forward dataflow to fixpoint,
+  intersection meet (static rejection in check/run)
+- IR0384 partial moves: field move-out + whole-record use, with
+  move-site and use-site labels; field write re-initializes
+- IR0502 iterator invalidation: mutation of the iterated root inside
+  the loop cycle, with loop-read-site and mutation-site labels
+- fuzz smoke now lowers + analyzes MIR for every clean program
+- 5 UI cases (37 total); 14 ir-mir unit tests; 89 workspace tests
 
-## [0.2.2] - 2025-12-30
-- Window and graphics API: `createWindow`, `setWindowTitle`,
-  `setWindowSize`, `setBackground`, `setWindowIcon`,
-  `removeWindowIcon`, `showWindow`, `closeWindow`, `clearWindow`,
-  `updateWindow`, `drawCircle`, `drawRectangle`, `drawLine`,
-  `drawText`, `loadImage`, `onKeyDown`, `onKeyUp`, `keyStates`
+### Fixed
+- HIR globals table accumulated duplicate entries across analysis
+  rounds (loop vars hoisted once per round) — truncated to the
+  hoisted set before the final rounds
+- MIR block ids and slot binding discipline rewritten (entry block
+  pre-allocated, ids == indices, slots mirror HIR tables)
 
-## [0.1.2] - 2025-12-29
-- Major bug fixes
 
-## [0.1.1] - 2025-12-28
-- Added the Python interpreter; F5 support
+## 0.1.0 — Phase 2: checked-memory interpreter + `ir` CLI
 
-## [0.0.3] - 2025-12-28
-- Bug fixes
+### Added
+- ir-interp: tree-walking checked-memory interpreter — move poisoning
+  (IR0382 at run time), overflow (IR0601), divide-by-zero (IR0602),
+  out-of-range write with creation-site note (IR0603), recursion
+  budget (IR0605, 512), global step budget (5M), class idiom,
+  ipairs snapshots, `local function`, structural equality
+- ir-driver: `ir run|check|explain`, `--show-modes`, `--emit=tokens|ast`,
+  `--time`, `--error-format=json`, `--color`, `--deny-warnings`;
+  exit codes 0/1/101; diagnostics on stderr; SIGPIPE-safe
+- tests/ui: rustc-style snapshot harness (IRR_UI_BLESS=1), 32 cases
+  across compile-fail / run-pass / panics / memory
+- fuzz smoke: 200 randomized cases; found + fixed a parser resync
+  hang on stray block terminators (`end`/`else` at top level)
+- examples/: 8 verified programs; CI runs them per push
+- CI: test → win/linux release matrix → packaging placeholder,
+  ported from EzScript's workflow
+- 36 documented error codes (docs/ERRORS.md)
 
-## [0.0.2] - 2025-12-27
-- Logo change
+### Fixed
+- parser: recovery no longer treats `end`/`else`/`elseif`/`until` as
+  sync points (hang on `end \n else`)
+- hir: locals truncated between analysis rounds (index drift); loop
+  vars / `drop` / `local` declarations now recorded in resolutions;
+  break/continue outside a loop is IR0008/IR0009; int `/` int is
+  integer division; `{}` and positional tables are arrays; string
+  indexing yields `string?`
 
-## [0.0.1] - 2025-12-27
-- Snippet fixes
+## 0.1.0 — Phase 0 + Phase 1 (partial)
 
-## [0.0.0] - 2025-12-27
-- Initial release with syntax highlighting
+### Phase 0 (design, complete)
+- docs/SPEC.md: full EBNF grammar, type system, ownership/move rules,
+  drop order, integer semantics, panics, modules outline, stdlib outline
+- docs/SYNTAX.md: answers to all 10 open syntax questions with
+  alternatives + 12 full example programs
+- docs/MEMORY_MODEL.md: per-mode guarantees, leak policy (`shared`
+  cycles reported in checked modes), the cannot-express list
+- docs/ARCHITECTURE.md: crate graph, MIR design, Cranelift decision
+  with comparison table, EzScript reuse table
+- docs/target-diagnostics/: 40 target diagnostic files
+
+### Phase 1 (front end MVP)
+- ir-span: FileId/Span/SourceMap, char-count columns, UTF-8 safe
+- ir-diag: stable IRxxxx codes, Diagnostic values with primary +
+  secondary labels, multi-line spans, notes/helps, machine-applicable
+  suggestions, rustc-style terminal renderer (NO_COLOR aware), JSON
+  renderer, explain DB (exhaustiveness unit-tested)
+- ir-lexer: Lua 5.4 tokens + compound assignment, levelled long
+  comments/strings, full error recovery, never panics
+- ir-parser: recursive descent + Pratt, Lua precedence, statement
+  recovery with error budget, methods (`A:b`), enum `type` decls,
+  `is` expressions, `continue`, `drop`
+- ir-hir: block-scope resolution with hoisting, record/array/optional
+  inference, return-type inference, call-site→parameter propagation,
+  inferred parameter modes (read/mutate/consume), use-after-move
+  checking incl. consume-mode call arguments, `copy()` validation,
+  did-you-mean suggestions (variables, fields, methods)
+
+### Known limitations (documented in PHASE1_REPORT.md)
+- IR0502 iterator invalidation: target only, check lands with MIR (P3)
+- Closures parsed, rejected until Phase 2
+- Recursive functions keep Unknown types (no fixpoint through cycles)
+- Definite-initialization check lands with MIR (P3)
+- ir-interp / ir-driver / UI harness / CI port: next session

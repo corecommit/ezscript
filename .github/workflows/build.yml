@@ -1,19 +1,10 @@
 name: Build
 
-# Tests every push/PR, builds the `ez` interpreter for every platform
-# (including ez.exe for Windows), builds the Arch package
-# (ezscript-<version>-<run number>-x86_64.pkg.tar.zst) with
-# packaging/arch/build-package.py, publishes it as a pacman repository on
-# GitHub Pages (pushes to main and v* tags), and attaches everything to a
-# GitHub Release when a v* tag is pushed:
-#
-#     git tag v1.0.0
-#     git push origin v1.0.0
-#
-# The artifacts are named:
-#   ez-windows-x86_64.exe
-#   ez-linux-x86_64
-#   ezscript-<version>-<run number>-x86_64.pkg.tar.zst (the Arch package)
+# Ported from EzScript's CI and adapted for the Iridium workspace:
+#   test (unit + UI snapshots + fuzz smoke, locked, on every push/PR)
+#   -> build matrix (Windows + Linux release `ir` binaries)
+#   -> Arch package skeleton (packaging/arch, Phase 7 wires the payload)
+# Editor-extension deploy and release publishing arrive in Phase 7.
 
 on:
   push:
@@ -35,8 +26,17 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run the test suite
-        run: cargo test --locked
+      - name: Run the test suite (unit + UI snapshots + fuzz smoke)
+        run: cargo test --locked --workspace
+
+      - name: Run the examples end to end
+        run: |
+          for f in examples/*.ir; do
+            case "$f" in
+              examples/panics.ir) continue ;; # intentionally panics
+            esac
+            cargo run -q --locked -- ir run "$f"
+          done
 
   build:
     name: Build ${{ matrix.artifact }}
@@ -48,10 +48,10 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: ez-windows-x86_64
+            artifact: ir-windows-x86_64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: ez-linux-x86_64
+            artifact: ir-linux-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -67,19 +67,18 @@ jobs:
       - name: Smoke test the binary
         shell: bash
         run: |
-          bin="target/${{ matrix.target }}/release/ez"
+          bin="target/${{ matrix.target }}/release/ir"
           if [ "${{ runner.os }}" = "Windows" ]; then bin="${bin}.exe"; fi
           "$bin" --version
-          "$bin" Examples/basics.ez | head -2
+          "$bin" run examples/hello.ir
 
       - name: Stage the artifact
         shell: bash
         run: |
           mkdir -p dist
-          src="target/${{ matrix.target }}/release/ez"
+          src="target/${{ matrix.target }}/release/ir"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            src="${src}.exe"
-            cp "$src" "dist/${{ matrix.artifact }}.exe"
+            cp "$src.exe" "dist/${{ matrix.artifact }}.exe"
           else
             cp "$src" "dist/${{ matrix.artifact }}"
           fi
@@ -91,118 +90,14 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Phase 7 fills this in (editor extensions, pacman repo on Pages,
+  # GitHub Release attach). The skeleton documents the intended shape.
   package:
-    name: Arch package
+    name: Arch package (skeleton)
     needs: test
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install python-zstandard
-        run: python -m pip install zstandard
-
-      # The runners are Ubuntu, so makepkg is unavailable — build-package.py
-      # builds the same .pkg.tar.zst anywhere (it runs the test suite and the
-      # examples end to end before packaging).
-      # The release number is the workflow run number, so every build is
-      # newer than the previous one and `pacman -Syu` sees the update.
-      - name: Build the .pkg.tar.zst
-        env:
-          EZSCRIPT_PKGREL: ${{ github.run_number }}
-        run: python3 packaging/arch/build-package.py --out dist
-
-      # Exercise the editor-extension deployment against fake user homes.
-      - name: Test the editor-extension automation
-        run: packaging/arch/test-package.sh dist/ezscript-*-x86_64.pkg.tar.zst
-
-      - name: Upload the package
-        uses: actions/upload-artifact@v4
-        with:
-          name: ezscript-arch-x86_64
-          path: dist/ezscript-*-x86_64.pkg.tar.zst
-          if-no-files-found: error
-
-  # Publishes a pacman repository (database + package) to GitHub Pages:
-  #   https://<owner>.github.io/<repo>/x86_64/
-  # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
-  # Each deploy replaces the site, so it always holds the newest package.
-  pages:
-    name: Publish pacman repo
-    needs: package
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download the package
-        uses: actions/download-artifact@v4
-        with:
-          name: ezscript-arch-x86_64
-          path: site/x86_64
-
-      # repo-add ships with pacman, so run it in an Arch container.
-      # Pages cannot serve symlinks, so the .db/.files names pacman asks
-      # for are written as plain copies.
-      - name: Build the repository database
-        run: |
-          docker run --rm -v "$PWD/site/x86_64:/repo" -w /repo archlinux:latest bash -euc '
-            repo-add --new ezscript.db.tar.gz ezscript-*-x86_64.pkg.tar.zst
-            for n in db files; do
-              rm -f "ezscript.$n"
-              cp "ezscript.$n.tar.gz" "ezscript.$n"
-            done
-            rm -f ./*.old
-          '
-          sudo chown -R "$(id -u):$(id -g)" site
-          touch site/.nojekyll
-          cp packaging/arch/pages-index.html site/index.html
-          ls -la site/x86_64
-
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Deploy to GitHub Pages
-        id: deploy
-        uses: actions/deploy-pages@v4
-
-  release:
-    name: Release
-    needs: [build, package]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Create the GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+      - name: Placeholder
+        run: echo "Arch packaging lands in Phase 7 (see packaging/arch/README.md)"

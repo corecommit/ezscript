@@ -7,7 +7,7 @@
   "icon": "icon/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yourusername/ezscript"
+    "url": "https://github.com/corecommit/ezscript"
   },
   "galleryBanner": {
     "color": "#21214C",

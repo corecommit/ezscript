@@ -42,7 +42,7 @@ PKGDESC = (
     "EzScript: a beginner-friendly, English-like interpreted language — "
     "native interpreter and editor extensions for Zed and VS Code"
 )
-URL = "https://github.com/yourusername/ezscript"
+URL = "https://github.com/corecommit/ezscript"
 # Fixed source date keeps the build reproducible.
 SOURCE_DATE = dt.datetime(2026, 12, 3, tzinfo=dt.timezone.utc)
 EPOCH = int(SOURCE_DATE.timestamp())

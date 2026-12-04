@@ -16,7 +16,7 @@
     "license": "MIT",
     "description": "EzScript grammar for tree-sitter",
     "links": {
-      "repository": "https://github.com/yourusername/ezscript"
+      "repository": "https://github.com/corecommit/ezscript"
     }
   },
   "bindings": {

@@ -3,7 +3,7 @@ name = "EzScript"
 version = "1.0.0"
 schema_version = 1
 description = "EzScript language support: syntax highlighting, brackets, auto-indent, code outline, text objects and snippets"
-repository = "https://github.com/yourusername/ezscript"
+repository = "https://github.com/corecommit/ezscript"
 snippets = ["./snippets/ezscript.json"]
 
 [grammars.ezscript]
@@ -11,6 +11,6 @@ snippets = ["./snippets/ezscript.json"]
 # next to this manifest — for installed extensions it never clones
 # `repository`. These fields exist for dev-extension installs (where Zed
 # compiles the grammar itself) and for the extensions registry:
-repository = "https://github.com/yourusername/ezscript"
+repository = "https://github.com/corecommit/ezscript"
 rev = "v1.0.0"
 path = "tree-sitter-ezscript"

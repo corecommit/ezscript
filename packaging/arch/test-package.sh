@@ -174,8 +174,12 @@ echo "post_remove: OK"
 
 echo "== package metadata =="
 python3 - "$pkg" <<'PYEOF'
-import sys, io, tarfile, zstandard
+import os, re, sys, io, tarfile, zstandard
 pkg = sys.argv[1]
+# ezscript-<version>-<rel>-x86_64.pkg.tar.zst -> "<version>-<rel>"
+m = re.fullmatch(r"ezscript-(.+)-x86_64\.pkg\.tar\.zst", os.path.basename(pkg))
+assert m, "unexpected package file name: " + os.path.basename(pkg)
+expected_ver = m.group(1)
 blob = zstandard.ZstdDecompressor().stream_reader(open(pkg, "rb")).read()
 with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
     names = tf.getnames()
@@ -183,9 +187,11 @@ with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
     install = tf.extractfile(".INSTALL").read().decode()
     assert names[0] == ".PKGINFO", names[0]
     assert ".INSTALL" in names and ".MTREE" in names
-    for line in ("pkgname = ezscript", "pkgver = 1.0.0-2",
+    # the version in .PKGINFO must match the file name (CI sets the
+    # release number to the workflow run number, so it is not fixed)
+    for line in ("pkgname = ezscript", "pkgver = " + expected_ver,
                  "arch = x86_64", "license = MIT"):
-        assert line in info, line
+        assert line in info.splitlines(), line
     assert "sync-editor-extensions" in install
     for path in ("usr/bin/ez",
                  "usr/share/ezscript/tree-sitter-ezscript/src/parser.c",

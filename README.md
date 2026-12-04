@@ -115,8 +115,25 @@ extension — see [Zed/README.md](Zed/README.md).
 
 ```bash
 cd packaging/arch && makepkg -si          # or: build the .pkg.tar.zst elsewhere
-sudo pacman -U ezscript-1.0.0-2-x86_64.pkg.tar.zst
+sudo pacman -U ezscript-*-x86_64.pkg.tar.zst
 ```
+
+### Updates through `pacman -Syu`
+
+CI publishes a pacman repository to GitHub Pages on every push to `main`
+(one-time setup: *Settings → Pages → Source: GitHub Actions*). Add it to
+`/etc/pacman.conf` once:
+
+```ini
+[ezscript]
+SigLevel = Optional TrustAll
+Server = https://corecommit.github.io/ezscript/x86_64
+```
+
+then `sudo pacman -Sy ezscript` installs it, and from then on a normal
+`sudo pacman -Syu` upgrades it. Each build is versioned
+`<Cargo.toml version>-<workflow run number>`, so every push is newer than
+the last. The packages are unsigned, hence `SigLevel = Optional TrustAll`.
 
 The package installs `/usr/bin/ez`, the examples and docs — and on
 install (`pacman -U`) it deploys the editor extensions automatically for

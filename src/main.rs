@@ -289,7 +289,7 @@ fn run_source(source: &str, file: &str, palette: &Palette) -> ExitCode {
     let outcome = match interp.exec_program(&stmts) {
         Ok(_) => Ok(()),
         Err(Flow::Return(_)) => Ok(()),
-        Err(Flow::Error(e)) => Err(e),
+        Err(Flow::Error(e)) => Err(*e),
         Err(Flow::Break | Flow::Continue) => Ok(()),
     };
     let _ = out.flush();

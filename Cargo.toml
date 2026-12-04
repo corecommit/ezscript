@@ -16,3 +16,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "ez"
 path = "src/main.rs"
+
+# Optimise the shipped `ez` binary for speed. (No `panic = "abort"`:
+# main.rs relies on unwinding to report an interpreter crash cleanly.)
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

@@ -9,6 +9,11 @@ builddate are pinned to a fixed source date.
 Usage:
     python3 packaging/arch/build-package.py [--out DIR]
 
+The version comes from Cargo.toml. The release number defaults to 2 and
+can be overridden with EZSCRIPT_PKGREL (CI sets it to the workflow run
+number, so every published build is newer than the last and
+`pacman -Syu` picks it up).
+
 Requires: cargo (with the rust toolchain), python3-zstandard, strip.
 """
 
@@ -19,6 +24,7 @@ import datetime as dt
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,8 +41,20 @@ REPO = Path(__file__).resolve().parent.parent.parent
 PKGBUILD = REPO / "packaging" / "arch"
 
 PKGNAME = "ezscript"
-PKGVER = "1.0.0"
-PKGREL = "2"
+
+
+def _cargo_version() -> str:
+    text = (REPO / "Cargo.toml").read_text()
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not match:
+        sys.exit("could not find the package version in Cargo.toml")
+    return match.group(1)
+
+
+PKGVER = _cargo_version()
+PKGREL = os.environ.get("EZSCRIPT_PKGREL", "2")
+if not PKGREL.isdigit():
+    sys.exit(f"EZSCRIPT_PKGREL must be a whole number, got {PKGREL!r}")
 ARCH = "x86_64"
 PKGDESC = (
     "EzScript: a beginner-friendly, English-like interpreted language — "

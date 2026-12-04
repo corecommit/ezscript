@@ -11,7 +11,7 @@
 #   * --all walks the user database
 #   * --remove-all and the ezscript.install post_remove hook clean up
 #
-# Usage: test-package.sh /path/to/ezscript-1.0.0-2-x86_64.pkg.tar.zst
+# Usage: test-package.sh /path/to/ezscript-<version>-<rel>-x86_64.pkg.tar.zst
 
 set -euo pipefail
 

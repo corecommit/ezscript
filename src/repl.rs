@@ -139,7 +139,7 @@ impl<'a> Interp<'a> {
                             let _ = writeln!(self.out, "{}", value.display());
                         }
                     }
-                    Err(Flow::Error(e)) => self.report(src, e, colors),
+                    Err(Flow::Error(e)) => self.report(src, *e, colors),
                     Err(_) => {}
                 }
                 return;
@@ -147,7 +147,7 @@ impl<'a> Interp<'a> {
         }
         match self.exec_program(stmts) {
             Ok(_) => {}
-            Err(Flow::Error(e)) => self.report(src, e, colors),
+            Err(Flow::Error(e)) => self.report(src, *e, colors),
             Err(_) => {}
         }
     }

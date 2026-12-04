@@ -28,20 +28,22 @@ pub enum Flow {
     Return(Value),
     Break,
     Continue,
-    Error(EzErr),
+    /// Boxed so `Result<Value, Flow>` stays small: every `eval` and
+    /// `exec_stmt` call returns one, and `EzErr` is large.
+    Error(Box<EzErr>),
 }
 
 pub type EvalResult = Result<Value, Flow>;
 
 fn err(e: EzErr) -> Flow {
-    Flow::Error(e)
+    Flow::Error(Box::new(e))
 }
 
 /// Convert a `Flow` into a plain `EzErr` (for functions that report
 /// normal errors, like assignment targets).
 fn unwrap_flow(f: Flow) -> EzErr {
     match f {
-        Flow::Error(e) => e,
+        Flow::Error(e) => *e,
         Flow::Return(_) => EzErr::new(
             code::UNKNOWN_NAME,
             0,
@@ -231,7 +233,7 @@ impl<'a> Interp<'a> {
         match self.exec_block(&program, &self.globals.clone()) {
             Ok(_) => Ok(()),
             Err(Flow::Return(_)) => Ok(()),
-            Err(Flow::Error(e)) => Err(e),
+            Err(Flow::Error(e)) => Err(*e),
             Err(Flow::Break | Flow::Continue) => Ok(()),
         }
     }
@@ -420,6 +422,7 @@ impl<'a> Interp<'a> {
                 match self.exec_block(try_body, env) {
                     Ok(_) => Ok(Value::Null),
                     Err(Flow::Error(e)) => {
+                        let e = *e;
                         if let Some(var) = catch_var {
                             Env::define_local(env, var, Value::Str(e.message));
                         }
@@ -764,7 +767,7 @@ impl<'a> Interp<'a> {
                                 let globals = self.globals.clone();
                                 match self.eval(d, &globals) {
                                     Ok(v) => v,
-                                    Err(Flow::Error(e)) => return Err(e),
+                                    Err(Flow::Error(e)) => return Err(*e),
                                     Err(_) => {
                                         return Err(EzErr::new(
                                             code::TYPE,
@@ -799,7 +802,7 @@ impl<'a> Interp<'a> {
                 match result {
                     Ok(_) => Ok(Value::Null),
                     Err(Flow::Return(v)) => Ok(v),
-                    Err(Flow::Error(e)) => Err(e),
+                    Err(Flow::Error(e)) => Err(*e),
                     Err(Flow::Break) => Err(EzErr::new(
                         code::BREAK_OUTSIDE_LOOP,
                         line,

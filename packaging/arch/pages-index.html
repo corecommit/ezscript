@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EzScript pacman repository</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+  pre { background: #8881; padding: .75rem 1rem; border-radius: 6px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>EzScript pacman repository</h1>
+<p>Add this to <code>/etc/pacman.conf</code> (at the end):</p>
+<pre>[ezscript]
+SigLevel = Optional TrustAll
+Server = https://corecommit.github.io/ezscript/x86_64</pre>
+<p>Then install, and update with the rest of the system:</p>
+<pre>sudo pacman -Sy ezscript
+sudo pacman -Syu</pre>
+<p><a href="https://github.com/corecommit/ezscript">Source on GitHub</a></p>
+</body>
+</html>

@@ -8,6 +8,18 @@
   `ezscript.showExecutionTime` setting
 - Zed: "EzScript: Run file" task and a keybind snippet (`Zed/keymap.json`)
 
+### Changed
+- Interpreter speed: variable assignment no longer allocates, scope
+  lookups no longer clone `Rc`s, names use a faster hasher, `x += n` on a
+  number updates in place, `Flow::Error` is boxed, and the release
+  profile uses fat LTO with one codegen unit
+- The Arch package version now comes from `Cargo.toml`; its release
+  number is `EZSCRIPT_PKGREL` (CI: the workflow run number)
+
+### Added (packaging)
+- CI publishes a pacman repository (`ezscript.db` + package) to GitHub
+  Pages, so `pacman -Syu` updates the package
+
 ### Removed
 - macOS release binaries and all macOS references (workflow, docs, keybinding)
 

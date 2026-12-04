@@ -32,13 +32,13 @@ ez 1.0.0 — the EzScript interpreter
 USAGE:
     ez <file.ez>              run an EzScript program
     ez                        interactive REPL (type `help` inside)
-    ez --time <file.ez>       run a program, then print "Time took to execute"
+    ez --time <file.ez>       run a program, then print the time it took
     ez --explain <CODE>       explain an error code (e.g. ez --explain EZ002)
     ez --version | -V         print the version
     ez --help | -h            this help
 
 OPTIONS:
-    --time, -t                print "Time took to execute: ..." to stderr after
+    --time, -t                print `Time took to execute: ...` to stderr after
                               the program finishes (lex + parse + run; process
                               start-up is not counted)
     --color <when>            `auto` (default), `always` or `never`

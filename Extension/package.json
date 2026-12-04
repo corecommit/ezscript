@@ -27,7 +27,8 @@
   ],
   "activationEvents": [
     "onLanguage:ezscript",
-    "onCommand:ezscript.run"
+    "onCommand:ezscript.run",
+    "onCommand:ezscript.runInTerminal"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -71,14 +72,14 @@
       {
         "command": "ezscript.runInTerminal",
         "title": "Run in Terminal",
-        "category": "EzScript"
+        "category": "EzScript",
+        "icon": "$(terminal)"
       }
     ],
     "keybindings": [
       {
         "command": "ezscript.run",
         "key": "ctrl+shift+e",
-        "mac": "cmd+shift+e",
         "when": "editorLangId == ezscript"
       },
       {
@@ -88,11 +89,16 @@
       }
     ],
     "menus": {
-      "editor/title/run": [
+      "editor/title": [
         {
           "command": "ezscript.run",
           "when": "resourceLangId == ezscript",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "ezscript.runInTerminal",
+          "when": "resourceLangId == ezscript",
+          "group": "navigation@2"
         }
       ],
       "editor/context": [
@@ -102,9 +108,20 @@
           "group": "navigation"
         }
       ],
+      "explorer/context": [
+        {
+          "command": "ezscript.run",
+          "when": "resourceLangId == ezscript",
+          "group": "navigation"
+        }
+      ],
       "commandPalette": [
         {
           "command": "ezscript.run",
+          "when": "editorLangId == ezscript"
+        },
+        {
+          "command": "ezscript.runInTerminal",
           "when": "editorLangId == ezscript"
         }
       ]
@@ -148,6 +165,11 @@
           "type": "boolean",
           "default": false,
           "description": "Clear terminal before running script"
+        },
+        "ezscript.showExecutionTime": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run with `ez --time` so \"Time took to execute\" is printed after each run."
         }
       }
     }

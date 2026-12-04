@@ -72,12 +72,12 @@ src/             the interpreter: lexer, parser, ast, interp, methods,
                  builtins, diagnostics, repl
 tests/           the test suite (68 tests, runs Examples/ end to end)
 Examples/        example programs
-Extension/       VS Code extension (F5 runs the ez binary)
+Extension/       VS Code extension (Run button / F5 runs the ez binary)
 Zed/             Zed extension (highlighting, brackets, indent, outline)
 tree-sitter-ezscript/  the tree-sitter grammar both extensions build on
 packaging/arch/  Arch package: PKGBUILD + editor-extension automation
 docs/            USAGE, ERRORS, ROADMAP, IMPROVEMENTS
-.github/         CI: tests + release binaries (Windows .exe, Linux, macOS)
+.github/         CI: tests + release binaries (Windows .exe, Linux)
 ```
 
 ## Build, test, release
@@ -87,16 +87,18 @@ cargo build --release   # build the ez binary
 cargo test              # run the test suite
 ```
 
-Pushing a `v*` tag builds release binaries for Windows, Linux and
-macOS and attaches them to a GitHub Release (see
+Pushing a `v*` tag builds release binaries for Windows and Linux
+and attaches them to a GitHub Release (see
 [.github/workflows/build.yml](.github/workflows/build.yml)).
 
 ## VS Code
 
-Syntax highlighting, snippets, F5 to run the active `.ez` file with the
+Syntax highlighting, snippets, a **Run button** in the editor title bar
+(also F5 and a status bar item) to run the active `.ez` file with the
 `ez` binary (built once with `cargo build --release`, or set
 `ezscript.interpreterPath`). "EzScript: Run in Terminal" is for
-programs that use `input()`. Details in [docs/USAGE.md](docs/USAGE.md).
+programs that use `input()`. Runs print "Time took to execute" (turn off
+with `ezscript.showExecutionTime`). Details in [docs/USAGE.md](docs/USAGE.md).
 
 ## Zed
 

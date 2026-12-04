@@ -4,6 +4,7 @@
 //! ez main.ez            run a program
 //! ez                    interactive REPL
 //! ez --explain EZ002    long-form explanation of an error code
+//! ez --time main.ez     run a program and print how long it took
 //! ez --version
 //! ```
 //!
@@ -15,6 +16,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use ezscript::diagnostics::{self, Palette};
 use ezscript::interp::Flow;
@@ -30,15 +32,20 @@ ez 1.0.0 — the EzScript interpreter
 USAGE:
     ez <file.ez>              run an EzScript program
     ez                        interactive REPL (type `help` inside)
+    ez --time <file.ez>       run a program, then print "Time took to execute"
     ez --explain <CODE>       explain an error code (e.g. ez --explain EZ002)
     ez --version | -V         print the version
     ez --help | -h            this help
 
 OPTIONS:
+    --time, -t                print "Time took to execute: ..." to stderr after
+                              the program finishes (lex + parse + run; process
+                              start-up is not counted)
     --color <when>            `auto` (default), `always` or `never`
 
 EXAMPLES:
     ez main.ez                run main.ez in the current directory
+    ez --time main.ez         same, and report the execution time
     ez --explain EZ006        why does `let x 5` not work?
 ";
 
@@ -55,6 +62,7 @@ fn main() -> ExitCode {
     let mut file: Option<String> = None;
     let mut color_arg: Option<String> = None;
     let mut explain: Option<String> = None;
+    let mut show_time = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -68,6 +76,7 @@ fn main() -> ExitCode {
                 print!("{}", full_help());
                 return ExitCode::SUCCESS;
             }
+            "--time" | "-t" => show_time = true,
             "--color" => {
                 i += 1;
                 match args.get(i) {
@@ -130,7 +139,7 @@ fn main() -> ExitCode {
 
     match file {
         None => repl(mode),
-        Some(file) => run_file(&file, mode),
+        Some(file) => run_file(&file, mode, show_time),
     }
 }
 
@@ -195,7 +204,7 @@ fn explain_code(code: &str) -> ExitCode {
     }
 }
 
-fn run_file(file: &str, mode: ColorMode) -> ExitCode {
+fn run_file(file: &str, mode: ColorMode, show_time: bool) -> ExitCode {
     if !file.ends_with(".ez") {
         eprintln!("error: EzScript files must end with .ez");
         return ExitCode::from(2);
@@ -213,7 +222,15 @@ fn run_file(file: &str, mode: ColorMode) -> ExitCode {
     let result: Result<ExitCode, _> = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(STACK_SIZE)
-            .spawn_scoped(s, move || run_source(&source, &file, &palette))
+            .spawn_scoped(s, move || {
+                let start = Instant::now();
+                let code = run_source(&source, &file, &palette);
+                if show_time {
+                    // stderr, so piped program output stays clean.
+                    eprintln!("Time took to execute: {}", format_duration(start.elapsed()));
+                }
+                code
+            })
             .expect("spawn interpreter thread")
             .join()
     });
@@ -225,6 +242,20 @@ fn run_file(file: &str, mode: ColorMode) -> ExitCode {
             eprintln!("       please report this program as a bug");
             ExitCode::from(101)
         }
+    }
+}
+
+/// Human-friendly duration: `850 ns`, `12.345 µs`, `3.210 ms`, `1.500 s`.
+fn format_duration(d: Duration) -> String {
+    let ns = d.as_nanos();
+    if ns < 1_000 {
+        format!("{} ns", ns)
+    } else if ns < 1_000_000 {
+        format!("{:.3} µs", ns as f64 / 1_000.0)
+    } else if ns < 1_000_000_000 {
+        format!("{:.3} ms", ns as f64 / 1_000_000.0)
+    } else {
+        format!("{:.3} s", d.as_secs_f64())
     }
 }
 

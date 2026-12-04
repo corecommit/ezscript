@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `ez --time` / `-t` prints `Time took to execute: ...` to stderr after a run
+- VS Code: Run button in the editor title bar and a status bar item;
+  `ezscript.showExecutionTime` setting
+- Zed: "EzScript: Run file" task and a keybind snippet (`Zed/keymap.json`)
+
+### Removed
+- macOS release binaries and all macOS references (workflow, docs, keybinding)
+
 ## [1.0.0] - 2026-12-03
 
 The interpreter is now **fully native** — no Python involved.
@@ -42,7 +53,7 @@ The interpreter is now **fully native** — no Python involved.
 - New built-ins: `type`, `sorted`; `--color auto/always/never`,
   `--version`, `--help`
 - **GitHub Actions workflow**: tests on every push/PR; release
-  binaries for Windows (`ez-windows-x86_64.exe`), Linux and macOS on
+  binaries for Windows (`ez-windows-x86_64.exe`) and Linux on
   every `v*` tag, attached to a GitHub Release
 - Docs: `docs/USAGE.md` (the complete `ez main.ez` guide), `docs/ERRORS.md`
   (the error catalog), refreshed `docs/ROADMAP.md`

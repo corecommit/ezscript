@@ -37,11 +37,11 @@ ez Examples/lists_dicts.ez
 
 Any of these work:
 
-1. **From a GitHub Release** — the CI builds the binary for Windows,
-   Linux and macOS on every `v*` tag (see
+1. **From a GitHub Release** — the CI builds the binary for Windows
+   and Linux on every `v*` tag (see
    [.github/workflows/build.yml](../.github/workflows/build.yml)).
    Download `ez-windows-x86_64.exe` (rename to `ez.exe`) or
-   `ez-linux-x86_64` / `ez-macos-*`, put it on your PATH.
+   `ez-linux-x86_64`, put it on your PATH.
 2. **From source** — `cargo build --release`, then copy
    `target/release/ez` (or `ez.exe`) anywhere on your PATH, for example
    `~/.local/bin` or `C:\Tools`.
@@ -59,6 +59,7 @@ ez Examples/basics.ez
 
 ```
 ez <file.ez>            run an EzScript program
+ez --time <file.ez>     run it, then print "Time took to execute: ..." to stderr
 ez                      interactive REPL
 ez --explain <CODE>     explain an error code (e.g. ez --explain EZ002)
 ez --version | -V       print the version
@@ -241,8 +242,14 @@ The full catalog of codes, causes and fixes is in
 
 ## VS Code
 
-The extension runs the active `.ez` file with **F5** (output panel) or
-"EzScript: Run in Terminal" (for programs that use `input()`).
+The extension runs the active `.ez` file with the **Run button** in the
+editor title bar, the **Run ez** status bar item, or **F5** (output panel),
+or "EzScript: Run in Terminal" (for programs that use `input()`). Each run
+ends with `Time took to execute: ...`; set `ezscript.showExecutionTime` to
+false to hide it.
+
+In Zed, the "EzScript: Run file" task does the same; see `Zed/README.md`
+for the one-line keybind.
 
 It looks for the binary in this order:
 
@@ -264,4 +271,4 @@ cargo test             # the 68-test suite (runs the Examples too)
 ```
 
 The CI workflow does the same on every push, and builds release
-binaries for Windows (.exe), Linux and macOS on every `v*` tag.
+binaries for Windows (.exe) and Linux on every `v*` tag.

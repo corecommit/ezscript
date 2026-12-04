@@ -7,6 +7,8 @@
  *   - "EzScript: Run EzScript File"  (ezscript.run)          -> output panel
  *   - "EzScript: Run in Terminal"     (ezscript.runInTerminal) -> integrated
  *     terminal, for programs that use input()
+ *   - a Run button in the editor title bar and a "$(play) ez" status bar item
+ *   - "ezscript.showExecutionTime" adds `--time` so the run time is printed
  *
  * The binary is looked for in this order:
  *   1. the "ezscript.interpreterPath" setting
@@ -44,6 +46,11 @@ function findInterpreter(context) {
     return binaryName(); // hope it is on PATH
 }
 
+function timeArgs() {
+    return vscode.workspace.getConfiguration('ezscript')
+        .get('showExecutionTime') ? ['--time'] : [];
+}
+
 function noBinaryMessage() {
     return (
         'EzScript: the `ez` interpreter binary was not found.\n' +
@@ -63,6 +70,25 @@ function activate(context) {
         }
         return outputChannel;
     }
+
+    // Status bar button, visible while a .ez file is focused.
+    const statusItem = vscode.window.createStatusBarItem(
+        vscode.StatusBarAlignment.Left, 100);
+    statusItem.text = '$(play) Run ez';
+    statusItem.tooltip = 'Run this file with the ez interpreter';
+    statusItem.command = 'ezscript.run';
+    context.subscriptions.push(statusItem);
+    function updateStatusItem() {
+        const editor = vscode.window.activeTextEditor;
+        if (editor && editor.document.languageId === 'ezscript') {
+            statusItem.show();
+        } else {
+            statusItem.hide();
+        }
+    }
+    context.subscriptions.push(
+        vscode.window.onDidChangeActiveTextEditor(updateStatusItem));
+    updateStatusItem();
 
     context.subscriptions.push(
         vscode.commands.registerCommand('ezscript.run', async () => {
@@ -85,13 +111,13 @@ function activate(context) {
             channel.appendLine(`Running ${path.basename(file)} ...`);
 
             const { execFile } = require('child_process');
-            execFile(interpreter, ['--color=never', file], (error, stdout, stderr) => {
+            execFile(interpreter, [...timeArgs(), '--color=never', file], (error, stdout, stderr) => {
                 if (error && error.code === 'ENOENT') {
                     channel.appendLine(noBinaryMessage());
                     return;
                 }
-                if (stdout) channel.append(stdout.trimEnd());
-                if (stderr) channel.append(stderr.trimEnd());
+                if (stdout) channel.appendLine(stdout.trimEnd());
+                if (stderr) channel.appendLine(stderr.trimEnd());
                 if (error && typeof error.code === 'number') {
                     channel.appendLine(
                         `\nEzScript exited with code ${error.code}.`);
@@ -113,7 +139,8 @@ function activate(context) {
                     .get('clearTerminalBeforeRun')) {
                 terminal.sendText('clear', true);
             }
-            terminal.sendText(`"${interpreter}" "${file}"`, true);
+            const flags = timeArgs().map(f => `${f} `).join('');
+            terminal.sendText(`"${interpreter}" ${flags}"${file}"`, true);
             terminal.show();
         })
     );

@@ -1,0 +1,19 @@
+[
+  {
+    "label": "EzScript: Run file",
+    "command": "ez",
+    "args": ["--time", "$ZED_FILE"],
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "tags": ["ezscript-run"]
+  },
+  {
+    "label": "EzScript: Run file (no timing)",
+    "command": "ez",
+    "args": ["$ZED_FILE"],
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  }
+]

@@ -11,8 +11,6 @@ name: Build
 # The artifacts are named:
 #   ez-windows-x86_64.exe
 #   ez-linux-x86_64
-#   ez-macos-x86_64
-#   ez-macos-aarch64
 #   ezscript-1.0.0-2-x86_64.pkg.tar.zst (the Arch package, packaging/arch/)
 
 on:
@@ -52,12 +50,6 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: ez-linux-x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact: ez-macos-aarch64
-          - os: macos-13
-            target: x86_64-apple-darwin
-            artifact: ez-macos-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

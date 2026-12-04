@@ -16,6 +16,7 @@ objects and snippets.
 | `languages/ezscript/outline.scm` | project panel / outline function entries |
 | `languages/ezscript/overrides.scm` | per-scope settings (no auto-closing quotes inside strings) |
 | `languages/ezscript/textobjects.scm` | Vim-mode text objects |
+| `languages/ezscript/tasks.json` | the "EzScript: Run file" task (`ez --time $ZED_FILE`) |
 | `snippets/ezscript.json` | snippet completions (mirrors the VS Code extension) |
 | `grammars/ezscript.wasm` | the prebuilt tree-sitter grammar Zed loads |
 
@@ -58,3 +59,28 @@ grammars (wasi-sdk clang, `-Wl,--export=tree_sitter_ezscript`).
 
 3. Open any `.ez` file. If highlighting does not appear, check
    `zed: open log` for grammar errors.
+
+## Running the current file
+
+The extension ships a task, **EzScript: Run file**, that runs the open file
+with `ez --time` (so "Time took to execute" is printed). Zed extensions
+cannot ship keybindings, so add the keybind to your own keymap once:
+
+1. Open the command palette and run `zed: open keymap file`.
+2. Paste the entry from [`keymap.json`](keymap.json) into the array:
+
+   ```json
+   {
+     "context": "Editor && extension == ez",
+     "bindings": {
+       "ctrl-alt-r": ["task::Spawn", { "task_name": "EzScript: Run file" }]
+     }
+   }
+   ```
+
+Now `ctrl-alt-r` in any `.ez` file saves nothing and runs it in the terminal
+panel. Change the key to whatever you like. You can also run the task from the
+command palette (`task: spawn`) and re-run the last one with `task: rerun`.
+
+`ez` must be on your `PATH` (see `docs/USAGE.md`). Delete `--time` from
+`tasks.json` if you do not want the timing line.

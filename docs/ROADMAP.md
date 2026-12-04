@@ -19,8 +19,8 @@ Done:
 - ✅ **Interactive REPL** (`ez` with no file): blocks finish with an
   empty line, lone expressions echo their value
 - ✅ **CI** ([.github/workflows/build.yml](../.github/workflows/build.yml)):
-  tests on every push, release binaries for Windows (.exe), Linux and
-  macOS on every `v*` tag
+  tests on every push, release binaries for Windows (.exe) and Linux
+  on every `v*` tag
 - ✅ Test suite (68 tests) that also runs `Examples/` end to end
 
 Next, in a sensible order:

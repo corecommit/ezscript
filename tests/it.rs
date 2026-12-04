@@ -816,3 +816,26 @@ fn value_equality_and_truthiness() {
         Value::Dict(vec![(Value::Str("a".into()), Value::Number(1.0))]).truthy()
     );
 }
+
+#[test]
+fn binary_time_flag_reports_execution_time_on_stderr() {
+    let out = ez_binary()
+        .args(["--time", "Examples/basics.ez"])
+        .output()
+        .expect("run ez binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("Welcome to EzScript v0.2"), "got: {}", stdout);
+    assert!(!stdout.contains("Time took to execute"), "timing must not go to stdout");
+    assert!(stderr.contains("Time took to execute: "), "got: {}", stderr);
+}
+
+#[test]
+fn binary_prints_no_timing_without_the_flag() {
+    let out = ez_binary()
+        .arg("Examples/basics.ez")
+        .output()
+        .expect("run ez binary");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("Time took to execute"));
+}

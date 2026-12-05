@@ -82,17 +82,28 @@ jobs:
           fi
           cp "$BIN_DIR/${{ matrix.binary }}" pkg/
           cp -r examples pkg/examples
+          cp -r editors pkg/editors
           cp README.md LICENSE pkg/ 2>/dev/null || true
           cd pkg && 7z a ../${{ matrix.archive }}.zip . || zip -r ../${{ matrix.archive }}.zip .
+      - name: Build Windows .exe setup
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          export IRIDIUM_PKGVER="${GITHUB_REF_NAME#v}"
+          python packaging/windows/build-setup.py --out dist --skip-build
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
-          path: ${{ matrix.archive }}.zip
+          path: |
+            ${{ matrix.archive }}.zip
+            dist/*.exe
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.archive }}.zip
+          files: |
+            ${{ matrix.archive }}.zip
+            dist/*.exe
           overwrite_files: true
 
   release-arch:

@@ -102,6 +102,12 @@ def stage(pkgroot: Path, binary: Path) -> list[str]:
     for ex in sorted((REPO / "examples").rglob("*.ir")):
         rel = ex.relative_to(REPO / "examples").as_posix()
         add(ex, f"usr/share/iridium/examples/{rel}", DOC_MODE)
+    for editor in ("vscode", "zed"):
+        ed_root = REPO / "editors" / editor
+        for f in sorted(ed_root.rglob("*")):
+            if f.is_file():
+                rel = f.relative_to(ed_root).as_posix()
+                add(f, f"usr/share/iridium/editors/{editor}/{rel}", DOC_MODE)
     return entries
 
 

@@ -4,8 +4,9 @@
 #   cd packaging/arch && makepkg -si
 #
 # The PKGBUILD copies the repository it lives in (two levels up), builds
-# the `ir` compiler with cargo, and stages the binary, examples, docs and
-# license. The install hook prints the documentation URL.
+# the `ir` compiler with cargo, and stages the binary, examples, docs,
+# editor extensions (VS Code & Zed), and license. The install hook
+# auto-installs the editor extensions and prints the documentation URL.
 
 pkgname=iridium
 pkgver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$startdir/../../Cargo.toml" | head -n1)
@@ -51,4 +52,10 @@ package() {
 
     install -dm755 "$pkgdir/usr/share/iridium/examples"
     cp -a examples/. "$pkgdir/usr/share/iridium/examples/"
+
+    install -dm755 "$pkgdir/usr/share/iridium/editors/vscode"
+    cp -a editors/vscode/. "$pkgdir/usr/share/iridium/editors/vscode/"
+
+    install -dm755 "$pkgdir/usr/share/iridium/editors/zed"
+    cp -a editors/zed/. "$pkgdir/usr/share/iridium/editors/zed/"
 }

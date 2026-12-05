@@ -39,6 +39,8 @@ with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
         assert line in info.splitlines(), line
     assert "depend = gcc" not in info.splitlines(), "gcc must not be a hard dependency"
     assert "https://iridium.github.io" in install, "install hook has no docs URL"
+    assert ".vscode/extensions" in install, "install hook missing VS Code auto-install"
+    assert ".local/share/zed/extensions/installed/iridium" in install, "install hook missing Zed auto-install"
     for m in tf.getmembers():
         if m.name in (".PKGINFO", ".MTREE", ".INSTALL"):
             continue
@@ -51,6 +53,13 @@ test -x "$root/usr/bin/ir"
 test -f "$root/usr/share/licenses/iridium/LICENSE"
 test -f "$root/usr/share/doc/iridium/README.md"
 test -f "$root/usr/share/iridium/examples/hello.ir"
+test -f "$root/usr/share/iridium/editors/vscode/package.json"
+test -f "$root/usr/share/iridium/editors/vscode/extension.js"
+test -f "$root/usr/share/iridium/editors/vscode/syntaxes/iridium.tmLanguage.json"
+test -f "$root/usr/share/iridium/editors/zed/extension.toml"
+test -f "$root/usr/share/iridium/editors/zed/languages/iridium/config.toml"
+test -f "$root/usr/share/iridium/editors/zed/languages/iridium/highlights.scm"
+test -f "$root/usr/share/iridium/editors/zed/snippets/iridium.json"
 
 echo "== running staged compiler =="
 "$root/usr/bin/ir" --version

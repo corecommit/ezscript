@@ -1,11 +1,93 @@
 # Iridium package install hooks (run by pacman).
 
+_iridium_ext_ver() {
+    sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+        /usr/share/iridium/editors/vscode/package.json 2>/dev/null | head -n1
+}
+
+_target_users() {
+    local u=""
+    if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+        u="$SUDO_USER"
+    elif [ -n "${DOAS_USER:-}" ] && [ "${DOAS_USER}" != "root" ]; then
+        u="$DOAS_USER"
+    elif [ -n "${PKEXEC_UID:-}" ] && [ "${PKEXEC_UID}" != "0" ]; then
+        u=$(getent passwd "$PKEXEC_UID" | cut -d: -f1)
+    fi
+
+    if [ -n "$u" ]; then
+        printf '%s\n' "$u"
+        return
+    fi
+
+    # Fallback: any regular user with a home directory under /home
+    local home_dir
+    for home_dir in /home/*; do
+        [ -d "$home_dir" ] || continue
+        basename "$home_dir"
+    done
+}
+
+_install_editor_extensions() {
+    local ver
+    ver=$(_iridium_ext_ver)
+    ver=${ver:-0.4.0}
+
+    local user home_dir grp vscode_dir zed_dir
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        home_dir=$(getent passwd "$user" | cut -d: -f6)
+        [ -n "$home_dir" ] && [ -d "$home_dir" ] || continue
+        grp=$(id -gn "$user" 2>/dev/null || printf '%s' "$user")
+
+        # VS Code (standard & Code - OSS on Arch Linux)
+        if [ -d /usr/share/iridium/editors/vscode ]; then
+            for vscode_base in "$home_dir/.vscode" "$home_dir/.vscode-oss"; do
+                if [ "$vscode_base" = "$home_dir/.vscode" ] || [ -d "$vscode_base" ]; then
+                    vscode_dir="$vscode_base/extensions/iridium-lang.iridium-$ver"
+                    rm -rf "$vscode_base/extensions"/iridium-lang.iridium-* 2>/dev/null || true
+                    mkdir -p "$vscode_dir"
+                    cp -a /usr/share/iridium/editors/vscode/. "$vscode_dir/"
+                    chown -R "$user:$grp" "$vscode_base/extensions" 2>/dev/null || true
+                fi
+            done
+        fi
+
+        # Zed
+        if [ -d /usr/share/iridium/editors/zed ]; then
+            zed_dir="$home_dir/.local/share/zed/extensions/installed/iridium"
+            rm -rf "$zed_dir" 2>/dev/null || true
+            mkdir -p "$zed_dir"
+            cp -a /usr/share/iridium/editors/zed/. "$zed_dir/"
+            chown -R "$user:$grp" "$home_dir/.local/share/zed" 2>/dev/null || true
+        fi
+    done < <(_target_users)
+}
+
+_remove_editor_extensions() {
+    local user home_dir
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        home_dir=$(getent passwd "$user" | cut -d: -f6)
+        [ -n "$home_dir" ] && [ -d "$home_dir" ] || continue
+        rm -rf "$home_dir/.vscode/extensions"/iridium-lang.iridium-* 2>/dev/null || true
+        rm -rf "$home_dir/.vscode-oss/extensions"/iridium-lang.iridium-* 2>/dev/null || true
+        rm -rf "$home_dir/.local/share/zed/extensions/installed/iridium" 2>/dev/null || true
+    done < <(_target_users)
+}
+
 post_install() {
+    _install_editor_extensions
     show_note
 }
 
 post_upgrade() {
+    _install_editor_extensions
     show_note
+}
+
+post_remove() {
+    _remove_editor_extensions
 }
 
 show_note() {
@@ -15,6 +97,8 @@ Iridium is installed.
   compiler : /usr/bin/ir        (run `ir --help`)
   examples : /usr/share/iridium/examples
   docs     : /usr/share/doc/iridium
+  editors  : /usr/share/iridium/editors/{vscode,zed}
+             (auto-installed to ~/.vscode/extensions & ~/.local/share/zed/extensions/installed)
 
 `ir run` works out of the box. Native builds (`ir build`) additionally
 need a C linker: install gcc if you plan to use them.

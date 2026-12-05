@@ -1,0 +1,22 @@
+# Iridium package install hooks (run by pacman).
+
+post_install() {
+    show_note
+}
+
+post_upgrade() {
+    show_note
+}
+
+show_note() {
+    cat <<'EOF'
+Iridium is installed.
+
+  compiler : /usr/bin/ir        (run `ir --help`)
+  examples : /usr/share/iridium/examples
+  docs     : /usr/share/doc/iridium
+
+Get started and read the documentation at:
+  https://iridium.github.io
+EOF
+}

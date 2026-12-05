@@ -21,6 +21,12 @@
 - **Benchmarks**: `benchmarks/` (fib, sieve, strings, map/filter) +
   `scripts/bench.sh` — times all three tiers and cross-checks their
   outputs (mismatch = failure).
+- **`ir --help`**: prints the command and option summary.
+- **Arch Linux packaging**: `packaging/arch/` builds a deterministic
+  `iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst` (PKGBUILD and a
+  makepkg-free builder). Release CI publishes it with the Linux and
+  Windows archives; the install hook points users at
+  <https://iridium.github.io>.
 
 ### Fixed
 - **MIR/native read the wrong slot for chunk globals inside function
@@ -76,7 +82,7 @@
   all tiers; `local function` inside a function no longer panics the
   analyzer in re-analysis rounds.
 
-### Known limitations (documented in PHASE7_REPORT.md)
+### Known limitations
 - `table.map`/`table.filter` are type-checked but not executed
   (higher-order calls across tiers are the next step).
 - MIR/native reading a module-level exported variable from inside an
@@ -107,7 +113,7 @@
   program's runtime output (compile-time vs run-time detection
   sites now compare correctly).
 
-### Known issues (marked `-- skip-native`, see PHASE6_REPORT.md)
+### Known issues (marked `-- skip-native`)
 - `iterate-copy.ir` and `examples/sieve.ir` exit with a correct
   output but report a leaked array at exit (IR0620) on the native
   tier; root cause narrowed to the `Stmt::Assign` Copy-clone
@@ -167,7 +173,7 @@
   (`copy-is-a-word.ir` exits 101 natively; `class.ir` method idiom).
 - `--emit=asm`, `--sanitize`, release-profile benchmarks vs Rust
   (bench/ suite), Windows linking story: NOT implemented in this
-  phase slice; documented in PHASE5_REPORT.md.
+  phase slice; documented in the release notes.
 
 # Changelog
 
@@ -237,8 +243,7 @@
 - fuzz smoke: 200 randomized cases; found + fixed a parser resync
   hang on stray block terminators (`end`/`else` at top level)
 - examples/: 8 verified programs; CI runs them per push
-- CI: test → win/linux release matrix → packaging placeholder,
-  ported from EzScript's workflow
+- CI: test → win/linux release matrix → packaging placeholder
 - 36 documented error codes (docs/ERRORS.md)
 
 ### Fixed
@@ -260,7 +265,7 @@
 - docs/MEMORY_MODEL.md: per-mode guarantees, leak policy (`shared`
   cycles reported in checked modes), the cannot-express list
 - docs/ARCHITECTURE.md: crate graph, MIR design, Cranelift decision
-  with comparison table, EzScript reuse table
+  with comparison table
 - docs/target-diagnostics/: 40 target diagnostic files
 
 ### Phase 1 (front end MVP)
@@ -280,7 +285,7 @@
   checking incl. consume-mode call arguments, `copy()` validation,
   did-you-mean suggestions (variables, fields, methods)
 
-### Known limitations (documented in PHASE1_REPORT.md)
+### Known limitations
 - IR0502 iterator invalidation: target only, check lands with MIR (P3)
 - Closures parsed, rejected until Phase 2
 - Recursive functions keep Unknown types (no fixpoint through cycles)

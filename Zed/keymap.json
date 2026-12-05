@@ -1,8 +1,0 @@
-[
-  {
-    "context": "Editor && extension == ez",
-    "bindings": {
-      "ctrl-alt-r": ["task::Spawn", { "task_name": "EzScript: Run file" }]
-    }
-  }
-]

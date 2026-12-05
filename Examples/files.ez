@@ -1,8 +1,0 @@
-# Files: write, append, read
-
-write "EzScript line 1" to file "example_notes.txt"
-append "\nEzScript line 2" to file "example_notes.txt"
-
-let content be read file "example_notes.txt"
-print(content)
-print("--- end of file ---")

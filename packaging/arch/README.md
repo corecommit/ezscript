@@ -1,29 +1,33 @@
-# Iridium Arch packaging (skeleton — Phase 7)
+# Iridium Arch Linux packaging
 
-Ported from EzScript's `packaging/arch/` and renamed for Iridium.
-The full pipeline (makepkg, .pkg.tar.zst build without makepkg,
-pacman repo on GitHub Pages, editor-extension sync hooks) arrives in
-Phase 7 together with the editor extensions themselves.
+Builds `iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst`, which installs:
 
-## Intended layout (Phase 7)
+- `/usr/bin/ir` — the compiler
+- `/usr/share/iridium/examples/` — the `.ir` example programs
+- `/usr/share/doc/iridium/` — README and the design/usage docs
+- `/usr/share/licenses/iridium/LICENSE`
+- an install hook that points users at <https://iridium.github.io>
 
-    packaging/arch/PKGBUILD            # builds the `ir` binary + docs
-    packaging/arch/iridium.install     # post-install hooks
-    packaging/arch/build-package.py    # deterministic .pkg.tar.zst without makepkg
-    packaging/arch/test-package.sh     # exercises install hooks against fake homes
+`depends=('gcc')` because `ir build` invokes the system C linker.
 
-## What ships in the package (Phase 7)
+## Build with makepkg (Arch)
 
-- `/usr/bin/ir` — the compiler CLI
-- `/usr/share/iridium/examples/*.ir` — the examples from this repo
-- `/usr/share/doc/iridium/` — README, SPEC, SYNTAX, MEMORY_MODEL,
-  ARCHITECTURE, ERRORS
-- tree-sitter grammar + Zed/VS Code extensions (with the sync hooks,
-  mirroring EzScript's approach of deploying editor extensions on
-  `pacman -U`)
+```bash
+cd packaging/arch
+makepkg -si
+```
 
-## Why skeleton-only now
+## Build without makepkg (any distro / CI)
 
-Per the phase plan (docs/ARCHITECTURE.md §7), editor extensions and
-distribution work happen in Phase 7; the CI workflow carries a
-placeholder job so the pipeline shape is exercised from day one.
+```bash
+python3 -m pip install zstandard
+python3 packaging/arch/build-package.py --out dist
+bash packaging/arch/test-package.sh dist/*.pkg.tar.zst
+```
+
+The version comes from `Cargo.toml`; `IRIDIUM_PKGVER` overrides it (CI
+sets it from the release tag) and `IRIDIUM_PKGREL` overrides the release
+number. The package is byte-deterministic.
+
+CI publishes the package with the Linux/Windows archives on every `v*`
+tag.

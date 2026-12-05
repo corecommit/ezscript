@@ -3,9 +3,9 @@
 ## Quick start
 
 ```bash
-cargo build --release -p ir-driver          # builds the `ir` compiler
-./target/release/ir run examples/stdlib.ir  # run in the checked interpreter
-./target/release/ir build hello.ir -o hello # compile to a native executable
+cargo build --release -p ir-driver                    # builds the `ir` compiler
+./target/release/ir run examples/stdlib.ir            # run in the checked interpreter
+./target/release/ir build examples/hello.ir -o hello  # compile to a native executable
 ./hello
 ```
 
@@ -39,58 +39,80 @@ deposit(a, 50)
 print(a.balance)                        -- 50
 ```
 
-Status: **Phases 0–4 complete** — design docs, front end (types,
-inferred parameter modes, move checking), a checked-memory
-tree-walking interpreter, and a MIR tier with drop elaboration,
-static ownership analyses (IR0390/IR0384/IR0502), and an executable
-MIR interpreter pinned to the tree-walker by differential tests
-(`ir run --backend=mir`). See PHASE0_REPORT.md … PHASE4_REPORT.md.
+Status: **0.4.0** — design docs, front end (types, inferred parameter
+modes, move checking), a checked-memory tree-walking interpreter, a MIR
+tier with drop elaboration and static ownership analyses, a Cranelift
+native compiler, modules and the standard library, and tooling (`fmt`,
+`repl`). See `CHANGELOG.md` for the release history.
+
+## Installing
+
+Prebuilt `ir` archives and the Arch Linux package are published on the
+[releases page](https://github.com/corecommit/iridium/releases). On
+Arch Linux:
+
+```bash
+sudo pacman -U iridium-<version>-1-x86_64.pkg.tar.zst
+```
+
+The package installs `/usr/bin/ir`, the examples and the docs, and
+points users at <https://iridium.github.io> after installation. See
+`docs/USAGE.md` for all install options and the full command-line
+reference.
 
 ## Repository layout
 
 ```
 crates/
-  ir-span     source map, byte spans, line/col      [done, 5 tests]
-  ir-diag     codes, labels, notes, suggestions,     [done, 6 tests]
+  ir-span     source map, byte spans, line/col
+  ir-diag     codes, labels, notes, suggestions,
               rustc-style terminal + JSON renderers,
               explain database
-  ir-lexer    Lua tokens, long comments, recovery    [done, 12 tests]
-  ir-parser   recursive descent + Pratt, recovery    [done, 15 tests]
-  ir-hir      resolution, inference, parameter       [done, 13 tests]
+  ir-lexer    Lua tokens, long comments, recovery
+  ir-parser   recursive descent + Pratt, recovery
+  ir-hir      resolution, inference, parameter
               modes, use-after-move checking
-  ir-mir      MIR lowering + analyses + interpreter  [done, 26 tests]
-  ir-interp   checked-memory interpreter             [done, 17 tests]
-  ir-driver   the `ir` CLI (run/check/explain)       [done, UI+fuzz]
-docs/        SPEC.md SYNTAX.md MEMORY_MODEL.md
-             ARCHITECTURE.md target-diagnostics/ (40 files)
+  ir-mir      MIR lowering + analyses + interpreter
+  ir-interp   checked-memory interpreter
+  ir-rt       native runtime archive
+  ir-codegen  Cranelift object emission + linking
+  ir-driver   the `ir` CLI (run/check/build/fmt/repl/explain)
+examples/     runnable programs
+benchmarks/   benchmark programs
+docs/         SPEC.md SYNTAX.md MEMORY_MODEL.md
+              ARCHITECTURE.md ERRORS.md USAGE.md
+packaging/    Arch Linux package
 ```
 
 ## Building
 
 ```
-cargo build && cargo test    # 104 tests, zero third-party dependencies
+cargo build --workspace
+cargo test --workspace
 IRR_UI_BLESS=1 cargo test    # regenerate UI snapshots
 ```
 
 ## Trying it
 
 ```
-cargo run -q -- ir run examples/hello.ir     # 50
-cargo run -q -- ir check examples/class.ir --show-modes
-cargo run -q -- ir explain IR0382
-cargo run -q -- ir run examples/panics.ir    # rustc-style panic, exit 101
-cargo run -q -- ir run examples/hello.ir --emit=mir   # lowered MIR dump
-cargo run -q -- ir run examples/sieve.ir --backend=mir  # execute on the MIR tier
-cargo run -q -- ir build examples/sieve.ir -o sieve && ./sieve   # native code (Cranelift)
-cargo run -q -- ir fmt examples/ownership.ir     # format in place
-cargo run -q -- ir repl                          # interactive REPL
+cargo run -q -p ir-driver -- run examples/hello.ir     # 50
+cargo run -q -p ir-driver -- check examples/class.ir --show-modes
+cargo run -q -p ir-driver -- explain IR0382
+cargo run -q -p ir-driver -- run examples/panics.ir    # rustc-style panic, exit 101
+cargo run -q -p ir-driver -- run examples/hello.ir --emit=mir   # lowered MIR dump
+cargo run -q -p ir-driver -- run examples/sieve.ir --backend=mir  # execute on the MIR tier
+cargo run -q -p ir-driver -- build examples/sieve.ir -o sieve && ./sieve   # native code (Cranelift)
+cargo run -q -p ir-driver -- fmt examples/ownership.ir     # format in place
+cargo run -q -p ir-driver -- repl                          # interactive REPL
 ./scripts/bench.sh                               # 3-tier benchmarks + output check
 ```
 
 ## Design docs
 
-- SPEC.md — grammar (EBNF), types, ownership, drop order, panics
-- SYNTAX.md — the 10 open questions answered + 12 example programs
-- MEMORY_MODEL.md — guarantees per mode, leak policy, honest limits
-- ARCHITECTURE.md — crate graph, MIR design, backend choice
-- target-diagnostics/ — 40 exact intended outputs for common mistakes
+- [SPEC.md](docs/SPEC.md) — grammar (EBNF), types, ownership, drop order, panics
+- [SYNTAX.md](docs/SYNTAX.md) — the 10 open questions answered + 12 example programs
+- [MEMORY_MODEL.md](docs/MEMORY_MODEL.md) — guarantees per mode, leak policy, honest limits
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) — crate graph, MIR design, backend choice
+- [ERRORS.md](docs/ERRORS.md) — every diagnostic code and its explanation
+- [USAGE.md](docs/USAGE.md) — install, CLI reference, examples, REPL, formatting
+- [target-diagnostics/](docs/target-diagnostics/) — 40 exact intended outputs for common mistakes

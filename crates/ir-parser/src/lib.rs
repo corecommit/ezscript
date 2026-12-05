@@ -1,11 +1,10 @@
 //! Iridium parser: hand-written recursive descent for statements,
 //! Pratt (precedence climbing) for expressions, with error recovery.
 //!
-//! Recovery model (ported from EzScript's `parse_program_recovering`):
-//! statements are the sync points. On a syntax error the parser
-//! reports IR0001/IR0002, skips to the next statement start (a token
-//! that begins a statement at a line start), and continues, with an
-//! error budget (32) and a summary line from the renderer.
+//! Recovery model: statements are the sync points. On a syntax error
+//! the parser reports IR0001/IR0002, skips to the next statement start
+//! (a token that begins a statement at a line start), and continues,
+//! with an error budget (32) and a summary line from the renderer.
 //!
 //! Never panics on any token stream; the fuzz target relies on it.
 

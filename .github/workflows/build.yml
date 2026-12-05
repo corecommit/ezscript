@@ -93,3 +93,35 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.archive }}.zip
+          overwrite_files: true
+
+  release-arch:
+    name: release (arch linux)
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install packaging dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pkgvenv"
+          "$RUNNER_TEMP/pkgvenv/bin/pip" install --disable-pip-version-check zstandard
+      - name: Build and test Arch package
+        run: |
+          export PATH="$RUNNER_TEMP/pkgvenv/bin:$PATH"
+          IRIDIUM_PKGVER="${GITHUB_REF_NAME#v}" python packaging/arch/build-package.py --out dist --skip-tests
+          bash packaging/arch/test-package.sh dist/*.pkg.tar.zst
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iridium-arch-x86_64
+          path: dist/*.pkg.tar.zst
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.pkg.tar.zst
+          overwrite_files: true

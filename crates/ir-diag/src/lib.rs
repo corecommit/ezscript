@@ -1,6 +1,5 @@
 //! Iridium diagnostics: codes, spans, labels, notes, helps,
-//! suggestions, and renderers (terminal + JSON). Extended from the
-//! EzScript rustc-style renderer (see docs/ARCHITECTURE.md §7).
+//! suggestions, and renderers (terminal + JSON).
 
 pub mod explain;
 pub mod json;

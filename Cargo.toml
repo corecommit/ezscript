@@ -14,10 +14,8 @@ members = [
 ]
 
 # Iridium: Lua's syntax, Rust's guarantees.
-# Phase 1: front end + checked-memory interpreter scaffold.
-# Deliberately zero third-party dependencies in Phase 1 (see
-# docs/ARCHITECTURE.md §10) so the whole workspace builds offline;
-# Cranelift etc. enter in their phases.
+# Workspace for the compiler front end, interpreters, native runtime and
+# Cranelift code generator.
 
 [workspace.package]
 version = "0.4.0"

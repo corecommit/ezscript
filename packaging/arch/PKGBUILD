@@ -1,86 +1,54 @@
-# EzScript — Arch Linux package.
+# Iridium — Arch Linux package.
 #
 # Build from a repository checkout:
 #   cd packaging/arch && makepkg -si
 #
-# The PKGBUILD copies the repository it lives in (two levels up), builds the
-# `ez` interpreter with cargo, and stages the interpreter, the examples, the
-# tree-sitter grammar and both editor extensions (Zed and VS Code). The
-# install hooks (ezscript.install + sync-editor-extensions) then deploy the
-# editor extensions into every user's editors on `pacman -U`.
+# The PKGBUILD copies the repository it lives in (two levels up), builds
+# the `ir` compiler with cargo, and stages the binary, examples, docs and
+# license. The install hook prints the documentation URL.
 
-pkgname=ezscript
-pkgver=1.0.0
-pkgrel=2
-pkgdesc="EzScript: a beginner-friendly, English-like interpreted language — native interpreter and editor extensions for Zed and VS Code"
+pkgname=iridium
+pkgver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$startdir/../../Cargo.toml" | head -n1)
+pkgrel=1
+pkgdesc="Iridium: Lua-like syntax with Rust-like memory safety — interpreter and native compiler"
 arch=('x86_64')
-url="https://github.com/corecommit/ezscript"
+url="https://iridium.github.io"
 license=('MIT')
-depends=('glibc')
+depends=('gcc')
 makedepends=('rust')
-checkdepends=()
-install=ezscript.install
+install=iridium.install
 source=()
 sha256sums=()
 
 _repo_root="$startdir/../.."
 
 prepare() {
-    rm -rf "$srcdir/ezscript"
-    mkdir -p "$srcdir/ezscript"
-    # Copy the repository: no git internals, no build output, no editor
-    # caches, no release artifacts.
+    rm -rf "$srcdir/iridium"
+    mkdir -p "$srcdir/iridium"
+    # Copy the repository: no git internals, no build output, no packaged
+    # artifacts.
     tar -C "$_repo_root" \
         --exclude='./.git' \
         --exclude='./target' \
         --exclude='*/target' \
-        --exclude='./download' \
-        --exclude='*/node_modules' \
-        --exclude='./.vscode' \
-        -cf - . | tar -C "$srcdir/ezscript" -xf -
+        --exclude='./dist' \
+        -cf - . | tar -C "$srcdir/iridium" -xf -
 }
 
 build() {
-    cd "$srcdir/ezscript"
-    cargo build --release --locked
-}
-
-check() {
-    cd "$srcdir/ezscript"
-    cargo test --release --locked
+    cd "$srcdir/iridium"
+    cargo build --release --locked -p ir-driver
 }
 
 package() {
-    cd "$srcdir/ezscript"
+    cd "$srcdir/iridium"
 
-    # --- interpreter ---
-    install -Dm755 target/release/ez "$pkgdir/usr/bin/ez"
+    install -Dm755 target/release/ir "$pkgdir/usr/bin/ir"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/iridium/LICENSE"
 
-    # --- examples, docs, license ---
-    install -dm755 "$pkgdir/usr/share/ezscript/examples"
-    install -Dm644 Examples/*.ez -t "$pkgdir/usr/share/ezscript/examples/"
-    install -Dm644 README.md docs/USAGE.md docs/ERRORS.md docs/ROADMAP.md \
-        -t "$pkgdir/usr/share/doc/ezscript/"
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/ezscript/LICENSE"
+    install -dm755 "$pkgdir/usr/share/doc/iridium"
+    install -m644 README.md docs/*.md "$pkgdir/usr/share/doc/iridium/"
 
-    # --- payload for the editor extensions ---
-    # tree-sitter grammar sources (the prebuilt wasm Zed loads ships in
-    # Zed/grammars/; these sources are for dev-extension checkouts)
-    install -dm755 "$pkgdir/usr/share/ezscript/tree-sitter-ezscript"
-    cp -a tree-sitter-ezscript/. "$pkgdir/usr/share/ezscript/tree-sitter-ezscript/"
-    rm -f "$pkgdir/usr/share/ezscript/tree-sitter-ezscript/queries"
-    # Zed extension (queries, snippets, manifest)
-    install -dm755 "$pkgdir/usr/share/ezscript/zed-extension"
-    cp -a Zed/. "$pkgdir/usr/share/ezscript/zed-extension/"
-    # VS Code extension
-    install -dm755 "$pkgdir/usr/share/ezscript/vscode-extension"
-    cp -a Extension/. "$pkgdir/usr/share/ezscript/vscode-extension/"
-
-    # --- extension sync machinery ---
-    install -Dm755 packaging/arch/sync-editor-extensions \
-        "$pkgdir/usr/lib/ezscript/sync-editor-extensions"
-    install -Dm644 packaging/arch/profile.d/ezscript-editor-extensions.sh \
-        "$pkgdir/etc/profile.d/ezscript-editor-extensions.sh"
-    install -Dm644 packaging/arch/fish/ezscript-editor-extensions.fish \
-        "$pkgdir/etc/fish/conf.d/ezscript-editor-extensions.fish"
+    install -dm755 "$pkgdir/usr/share/iridium/examples"
+    cp -a examples/. "$pkgdir/usr/share/iridium/examples/"
 }

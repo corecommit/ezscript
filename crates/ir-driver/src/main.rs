@@ -30,14 +30,17 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "\
-ir — the Iridium compiler (Phase 2: checked-memory interpreter)
+ir — the Iridium compiler
 
 USAGE:
     ir run FILE.ir [OPTIONS]        type-check, then run in the checked interpreter
-    ir build FILE.ir [OPTIONS]      compile to a native executable (Phase 5)
+    ir build FILE.ir [OPTIONS]      compile to a native executable
     ir check FILE.ir [OPTIONS]      type-check only
+    ir fmt FILE.ir                  format in place (IRR_FMT_CHECK=1 to check only)
+    ir repl                         interactive REPL
     ir explain CODE                 long-form explanation of a diagnostic code
     ir --version | version          print the version
+    ir --help | -h                  print this summary
 
 OPTIONS:
     --emit=tokens|ast|mir           dump tokens / AST / lowered MIR instead of running
@@ -54,6 +57,7 @@ OPTIONS:
 EXIT CODES:
     0    success (program ran, or no errors found)
     1    compile errors (or denied warnings)
+    2    command-line misuse
     101  runtime panic (overflow, out-of-range, ...)
 ";
 
@@ -68,6 +72,7 @@ enum Command {
     Fmt { file: String },
     /// Phase 8: interactive read-eval-print loop.
     Repl,
+    Help,
     Version,
 }
 
@@ -140,6 +145,7 @@ impl Cli {
                         .clone();
                     cmd = Some(Command::Explain { code });
                 }
+                "help" | "--help" | "-h" => cmd = Some(Command::Help),
                 "version" | "--version" | "-V" => cmd = Some(Command::Version),
                 "--show-modes" => show_modes = true,
                 "--time" => time = true,
@@ -184,6 +190,10 @@ impl Cli {
             }
             Command::Repl => {
                 return self.cmd_repl();
+            }
+            Command::Help => {
+                print!("{}", USAGE);
+                return ExitCode::SUCCESS;
             }
             Command::Version => {
                 println!("ir {} (phase 8: modules, native backend, tooling)", env!("CARGO_PKG_VERSION"));

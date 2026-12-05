@@ -1,45 +1,33 @@
 # Iridium Architecture
 
-Version 0.1.0 — Phase 0 design document. Crate graph, MIR design,
-backend comparison, testing strategy, and what is reused from EzScript.
+Version 0.4.0 — architecture overview. Crate graph, MIR design,
+backend comparison, and testing strategy.
 
 ---
 
 ## 1. Crate graph
 
 ```
-                 ir-span ──► (leaf: files, spans, source map)
-                    │
-                 ir-diag ──► ir-span   (diagnostics: codes, labels, renderers)
-                    │
-                 ir-lexer ─► ir-span, ir-diag
-                    │
-                 ir-parser ► ir-span, ir-diag   (AST + lossless CST trivia)
-                    │
-                 ir-hir ───► ir-span, ir-diag, ir-parser?  no: ir-hir defines
-                    │          its own AST input (parser exports AST types)
-                    │
-       ┌────────────┼──────────────┐
-   ir-types     ir-mir ──► ir-hir  │
-       │            │              │
-       │        ir-borrowck        │
-       │            │              │
-       │        ir-interp (executes checked MIR; Phase 1: AST scaffold)
-       │            │
-       │        ir-codegen (Cranelift; Phase 5)
-       │            │
-       └──► ir-rt (runtime; Phase 5)
-                    │
-              ir-std (in Iridium itself, later)
-                    │
-              ir-driver (the `ir` CLI; ir-fmt, ir-lsp later)
+ir-span ──► (leaf: files, spans, source map)
+   │
+ir-diag ──► ir-span   (diagnostics: codes, labels, renderers)
+   │
+ir-lexer ─► ir-span, ir-diag
+   │
+ir-parser ► ir-span, ir-diag, ir-lexer   (AST with spans, recovery)
+   │
+ir-hir ───► ir-span, ir-diag, ir-lexer, ir-parser
+   │
+   ├──► ir-interp ──► ir-hir   (checked-memory tree-walker)
+   │
+   ├──► ir-mir ─────► ir-hir   (MIR lowering + interpreter)
+   │        │
+   │   ir-codegen ──► ir-mir, ir-hir, ir-parser, ir-span, ir-diag
+   │        │
+   └──► ir-rt ──────► ir-hir, ir-span, ir-diag   (native runtime)
+            │
+       ir-driver ──► all of the above   (the `ir` CLI)
 ```
-
-Phase 1 realizes this as: `ir-span`, `ir-diag`, `ir-lexer`, `ir-parser`,
-`ir-hir` (resolution + inference + modes + move check), `ir-interp`
-(AST-walking scaffold that the MIR interpreter will replace), and
-`ir-driver`. Later phases fill `ir-types` (out of ir-hir), `ir-mir`,
-`ir-borrowck`, `ir-codegen`, `ir-rt`, `ir-std`, `ir-fmt`, `ir-lsp`.
 
 Rules:
 - `ir-span` depends on nothing. `ir-diag` depends only on `ir-span`.
@@ -47,11 +35,9 @@ Rules:
   stage; only `ir-driver` renders them. No stage prints.
 - The AST lives in `ir-parser` (with spans); `ir-hir` consumes it and
   produces resolved HIR + type/mode tables. `ir-mir` lowers HIR.
-- Both backends consume **the same checked MIR** (Phase 3+): the
-  interpreter executes MIR with shadow memory; Cranelift lowers MIR to
-  machine code. Phase 1's AST interpreter is an explicitly temporary
-  scaffold, behaviorally identical on the MVP subset, replaced in
-  Phase 4.
+- The tree-walking interpreter and the MIR interpreter execute the same
+  checked program; `ir-codegen` lowers MIR to Cranelift objects and
+  links them with the runtime archive from `ir-rt`.
 
 ## 2. MIR design (Phase 3, specified now)
 
@@ -113,16 +99,15 @@ renderers (terminal with colors honoring `NO_COLOR`/tty; JSON for
 LSP/`--error-format=json`), and the explain database (`ir explain
 IR0502`, generated into `docs/ERRORS.md`). Every code registered has a
 unit test (rendered output matches a snapshot) and an explanation
-entry. Ported and extended from EzScript's `src/diagnostics.rs` (see
-§7) — the renderer there is single-line-span only; Iridium's adds
-multi-line spans, multiple labeled snippets, notes, suggestions.
+entry. The renderer supports multi-line spans, multiple labeled
+snippets, notes, suggestions, and a JSON form for editors.
 
 ## 5. Testing strategy (as the brief mandates)
 
-- `tests/ui/**`: `.ir` files; compile-fail cases with `.stderr`
-  snapshots; run-pass cases with `.out` (stdout) + exit code. The UI
-  harness (a small Rust test-runner in `tests/`) runs each case
-  through `ir check` / `ir run` and diffs rendered output.
+- `crates/ir-driver/tests/ui/**`: `.ir` files; compile-fail cases with
+  `.stderr` snapshots; run-pass cases with `.out` (stdout) + exit code.
+  The UI harness (a small Rust test-runner in `crates/ir-driver/tests/`)
+  runs each case through `ir check` / `ir run` and diffs rendered output.
 - Differential backend pass (Phase 4, delivered):
   `tests/diff_backends.rs` runs every run-pass/panics UI case and
   every example on BOTH execution tiers (tree-walker and MIR
@@ -130,62 +115,52 @@ multi-line spans, multiple labeled snippets, notes, suggestions.
   stderr and exit codes; the fuzz smoke diffs the tiers on every
   clean random program too. Compiled mode (Phase 5) joins the same
   contract.
-- Memory-bug corpus: `tests/ui/memory/` — one bug per file, each with
-  the intended diagnostic code in its snapshot; the phase that makes
-  each pass is recorded in the file's header comment.
+- Memory-bug corpus: `crates/ir-driver/tests/ui/memory/` — one bug per
+  file, each with the intended diagnostic code in its snapshot; the
+  phase that makes each pass is recorded in the file's header comment.
 - Snapshot update: `IRR_UI_BLESS=1 cargo test` regenerates `.stderr`.
 - Fuzzing: `cargo fuzz` targets `fuzz_lex` and `fuzz_parse` (Phase 1
   adds the harness; CI runs a short fuzz job). ICEs print the
   "compiler bug" message with a repro hint (IR0900).
-- Benchmarks: `bench/` with Rust equivalents; `scripts/bench.sh`
-  prints interpreter vs compiled vs Rust ratios (Phase 4+).
+- Benchmarks: `benchmarks/` with Rust equivalents; `scripts/bench.sh`
+  prints interpreter vs compiled vs Rust ratios.
 
-## 6. CLI surface (Phase 1 subset in **bold**)
+## 6. CLI surface
 
-**`ir run f.ir`** (checked-memory tree-walker) · `ir run f.ir
---backend=mir` (MIR interpreter, Phase 4) · **`ir check f.ir`**
-(+ `--show-modes`) · **`ir explain CODE`** · **`--error-format=json`**
-· **`--emit=tokens|ast`** · **`--time`** · `ir build [--release]` ·
-`ir repl` · `ir test` · `ir fmt` · `ir fix` · `ir new/init` · `ir
-bench` · `ir doc` · `--emit=hir|mir|asm` · `--deny warnings`
+`ir run f.ir` (checked-memory tree-walker) · `ir run f.ir --backend=mir`
+(MIR interpreter) · `ir check f.ir` (+ `--show-modes`) · `ir build f.ir`
+(`--release`, `-o NAME`) · `ir fmt f.ir` · `ir repl` · `ir explain CODE` ·
+`--error-format=json` · `--emit=tokens|ast|mir` · `--time` ·
+`--deny-warnings` · `--color=auto|always|never`.
 
-## 7. Reused from EzScript (and how)
-
-| EzScript piece | Disposition in Iridium |
-|---|---|
-| `src/diagnostics.rs` (520 lines): code constants, `render`, `print_all`, explain DB, `Palette`/`NO_COLOR` handling | **Ported & extended**: multi-line spans, secondary labels, notes/helps, suggestions, JSON renderer, `--deny warnings`. The rendering shape (header, `-->`, gutter, carets, `= help:`) carries over — it already matches rustc's look. |
-| Parser recovery pattern (`parse_program_recovering` + `resync` at statement boundaries, error cap) | **Pattern ported** to the new recursive-descent+Pratt parser (statement-level sync points, error budget cap with summary line). |
-| `.github/workflows/build.yml` (test → build matrix win/linux → package → pages → release) | **Adapted**: same job skeleton, renamed artifacts (`ir-windows-x86_64.exe`, `ir-linux-x86_64`), Arch package job drops the editor-extension deploy until editors land (Phase 7). |
-| `packaging/arch/*` (PKGBUILD, build-package.py, install hooks) | **Adapted** in Phase 7 with the language renamed; skeleton copied now, wired to `ir` + docs. |
-| `Extension/` (VS Code), `Zed/`, `tree-sitter-ezscript/` | **Phase 7**: grammars regenerated for Iridium syntax (they are indentation-based/English-keyword; nothing survives content-wise, only structure). |
-| REPL scaffolding (`src/repl.rs`) | Phase 4: idea of incomplete-input detection (`is_incomplete`) carries over. |
-| Interpreter, AST, lexer, methods, builtins (language semantics) | **Not reused** — EzScript is indentation-based with English keywords, dynamically typed, reference-semantics tables; nothing fits a Lua-syntax static language. |
-| `--time` flag | Kept (brief requires). |
-
-## 8. Repository layout (Phase 1 actual)
+## 7. Repository layout
 
 ```
 crates/
-  ir-span/      src: lib.rs (FileId, Span, SourceMap, line/col)
-  ir-diag/      src: lib.rs (codes.rs, diagnostic.rs, render.rs, json.rs, explain.rs)
-  ir-lexer/     src: lib.rs (tokens, tokenizer with recovery)
-  ir-parser/    src: lib.rs + ast.rs (AST with spans, Pratt expressions, recovery)
-  ir-hir/       src: lib.rs + resolve.rs + types.rs + modes.rs + moveck.rs
-  ir-interp/    src: lib.rs (AST-walking evaluator, panics as Diagnostics)
-  ir-driver/    src: main.rs (CLI, --emit, --error-format, --time)
-tests/ui/       .ir cases + snapshots
-docs/           SPEC.md SYNTAX.md MEMORY_MODEL.md ARCHITECTURE.md ERRORS.md
-                target-diagnostics/*.txt (30+)
-fuzz/           fuzz targets (skeleton)
+  ir-span/      FileId, Span, SourceMap, line/col
+  ir-diag/      codes, labels, notes, suggestions, terminal + JSON renderers
+  ir-lexer/     Lua tokens, long comments, recovery
+  ir-parser/    recursive descent + Pratt, AST with spans, recovery
+  ir-hir/       resolution, inference, parameter modes, move checking
+  ir-mir/       MIR lowering, analyses, MIR interpreter
+  ir-interp/    checked-memory tree-walking interpreter
+  ir-rt/        native runtime archive
+  ir-codegen/   Cranelift object emission + linking
+  ir-driver/    the `ir` CLI (run/check/build/fmt/repl/explain)
+examples/       runnable `.ir` programs
+benchmarks/     benchmark programs used by scripts/bench.sh
+crates/ir-driver/tests/ui/   `.ir` cases + snapshots
+docs/           SPEC.md SYNTAX.md MEMORY_MODEL.md ARCHITECTURE.md ERRORS.md USAGE.md
+packaging/arch/ PKGBUILD and deterministic `.pkg.tar.zst` builder
 ```
 
-## 9. Divergences from the brief, flagged
+## 8. Status notes
 
-1. Phase 1 ships an AST-walking interpreter instead of a MIR
-   interpreter (MIR lands Phase 3; its interpreter Phase 4). The brief
-   allows vertical slices; this keeps Phase 1 genuinely runnable
-   end-to-end. Behavior on the MVP subset is specified to match the
-   future MIR interpreter exactly (same panics, same output).
-2. `ir-codegen` is absent until Phase 5 (per the phase plan).
-3. Editor extensions and Arch packaging are skeleton-ported now,
-   filled in Phase 7 (per the phase plan).
+- The tree-walking interpreter remains the default execution tier; the
+  MIR interpreter is selected with `--backend=mir` and is held to
+  byte-identical behavior by differential tests.
+- Native compilation (`ir build`) uses Cranelift plus the system C
+  linker; the runtime archive is embedded in the compiler binary.
+- Arch Linux packaging is implemented in `packaging/arch/` and
+  published with the release archives. Editor extensions are not part
+  of this repository yet.

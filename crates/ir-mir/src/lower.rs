@@ -216,7 +216,9 @@ struct Builder<'a> {
     /// place root for IR0502, loop scope ids).
     loops: Vec<LoopCx>,
     /// All places that name a local, used by analysis (span -> slot).
+    #[allow(dead_code)]
     break_blks: Vec<BlockId>,
+    #[allow(dead_code)]
     cont_blks: Vec<BlockId>,
     /// Callee fid of the call currently being lowered (for param-mode
     /// aware argument lowering).
@@ -229,6 +231,7 @@ struct LoopCx {
     /// Block to jump to on `break`.
     brk: BlockId,
     /// Root local of the iterated table, if this is an iterator loop.
+    #[allow(dead_code)]
     iterated: Option<usize>,
     /// The loop body's scope (for re-dropping body locals).
     body_scope: ScopeId,
@@ -1412,7 +1415,7 @@ impl<'a> Builder<'a> {
     }
 
     fn assign_one(&mut self, target: &a::Expr, value: &a::Expr) {
-        let span = target.span().to(value.span());
+        let _span = target.span().to(value.span());
         match target {
             a::Expr::Var(n) => {
                 if let Some(place) = self.place_for(n.span) {

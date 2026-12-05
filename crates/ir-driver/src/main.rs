@@ -249,7 +249,7 @@ impl Cli {
                 diags.push(d);
             }
         }
-        drop(mod_t);
+        let _ = mod_t;
 
         if self.emit.as_deref() == Some("tokens") {
             for t in &toks {
@@ -385,7 +385,7 @@ impl Cli {
                 ExitCode::SUCCESS
             }
             ir_interp::Outcome::Panic(d) => {
-                let mut all = vec![d];
+                let all = vec![d];
                 self.print_diags(&all, &sm);
                 ExitCode::from(101)
             }

@@ -101,18 +101,24 @@ fn store_val_parts(b: &mut FunctionBuilder, addr: Value, tag: Value, payload: Va
     b.ins().store(MemFlags::new(), payload, addr, 8);
 }
 
+// Value tags; must match `TAG_*` in ir-rt. (ir-codegen intentionally does not
+// depend on ir-rt as a crate: linking it into the compiler binary leaves the
+// runtime's externs - irr_main, IRR_KEYS, ... - unresolved on MSVC.)
+const TAG_BOOL: i64 = 1;
+const TAG_INT: i64 = 2;
+
 fn store_val_nil(b: &mut FunctionBuilder, addr: Value) {
     let z = b.ins().iconst(types::I64, 0);
     store_val_parts(b, addr, z, z);
 }
 
 fn store_val_int(b: &mut FunctionBuilder, addr: Value, i: Value) {
-    let tag = b.ins().iconst(types::I64, ir_rt::TAG_INT as i64);
+    let tag = b.ins().iconst(types::I64, TAG_INT);
     store_val_parts(b, addr, tag, i);
 }
 
 fn store_val_bool(b: &mut FunctionBuilder, addr: Value, v: Value) {
-    let tag = b.ins().iconst(types::I64, ir_rt::TAG_BOOL as i64);
+    let tag = b.ins().iconst(types::I64, TAG_BOOL);
     let w = b.ins().uextend(types::I64, v);
     store_val_parts(b, addr, tag, w);
 }
@@ -149,6 +155,7 @@ fn copy_val(b: &mut FunctionBuilder, dst: Value, src: Value) {
 
 /// External runtime function kinds: name + signature in one place.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 enum Rt {
     // prologue
     CheckDepth,
@@ -331,6 +338,7 @@ struct FnCtx<'a, M: Module> {
     /// User fn id by FuncId; index `funcs.len()` = main.
     user_fns: &'a [FuncId],
     /// This function's name (static data symbol) for panics.
+    #[allow(dead_code)]
     name_gv: Option<GlobalValue>,
     name_len: usize,
     sites: &'a mut Sites,
@@ -351,6 +359,7 @@ struct FnCtx<'a, M: Module> {
 }
 
 /// A local slot's Val address (Boxed kind only).
+#[allow(dead_code)]
 fn val_slot_addr<M: Module>(ctx: &mut FnCtx<'_, M>, b: &mut FunctionBuilder, l: usize) -> Value {
     ctx.slot_addr(b, l)
 }

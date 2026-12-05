@@ -1632,7 +1632,7 @@ fn irr_init_keys() {
                 len += 1;
             }
             let p = irrt_intern_key(base.add(off), len);
-            let slot = &IRR_KEYS_PTRS as *const u8 as *mut *mut IrStr;
+            let slot = std::ptr::addr_of_mut!(IRR_KEYS_PTRS) as *mut *mut IrStr;
             *slot.add(key_i) = p;
             off += len + 1;
             key_i += 1;

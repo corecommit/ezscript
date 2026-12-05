@@ -570,7 +570,7 @@ impl Parser {
         self.expect(Tok::RParen, "`)` to end the parameter list");
         let ret = self.parse_opt_type()?;
         let block = self.parse_block(&[Tok::End]);
-        let end_sp = self.expect_end("`function`");
+        self.expect_end("`function`");
         let _ = allow_self; // self insertion happens in HIR (needs the FuncName)
         Some(FnBody { params, ret, block })
     }
@@ -881,7 +881,7 @@ impl Parser {
                 break;
             }
             match self.peek().tok.clone() {
-                Tok::Ident(n) if matches!(self.peek_at(1).tok, Tok::Assign) => {
+                Tok::Ident(_) if matches!(self.peek_at(1).tok, Tok::Assign) => {
                     let name = self.expect_name("a field name").unwrap();
                     self.bump(); // =
                     let value = self.parse_expr()?;

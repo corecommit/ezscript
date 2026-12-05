@@ -80,24 +80,17 @@ fn is_user_local(f: &MirFn, l: usize) -> bool {
 /// Definite-init: report uses of locals not initialized on ALL paths.
 fn check_definite_init(f: &MirFn, diags: &mut Vec<Diagnostic>) {
     // collect all "use" points: statements that read a user local
-    struct UsePoint {
-        local: usize,
-        span: Span,
-        block: usize,
-        stmt: usize,
-    }
-    let mut uses: Vec<UsePoint> = Vec::new();
-    for (bi, blk) in f.blocks.iter().enumerate() {
-        for (si, s) in blk.stmts.iter().enumerate() {
+    let mut any_use = false;
+    for blk in f.blocks.iter() {
+        for s in blk.stmts.iter() {
             for r in s.reads() {
-                let root = r.root();
-                if is_user_local(f, root) {
-                    uses.push(UsePoint { local: root, span: s.span(), block: bi, stmt: si });
+                if is_user_local(f, r.root()) {
+                    any_use = true;
                 }
             }
         }
     }
-    if uses.is_empty() {
+    if !any_use {
         return;
     }
 
@@ -371,8 +364,8 @@ fn check_borrow_conflicts(f: &MirFn, diags: &mut Vec<Diagnostic>) {
     // 1. collect loans: DeepCopy from a user local into a snapshot
     //    that is later read (GetIndex/Assign-Copy/Call arg).
     let mut loans: Vec<Loan> = Vec::new();
-    for (bi, blk) in f.blocks.iter().enumerate() {
-        for (si, s) in blk.stmts.iter().enumerate() {
+    for blk in f.blocks.iter() {
+        for s in blk.stmts.iter() {
             if let Stmt::DeepCopy { place, base, span } = s {
                 let Some(src_p) = base.place() else { continue };
                 let root = src_p.root();

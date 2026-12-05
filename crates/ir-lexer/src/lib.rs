@@ -244,7 +244,7 @@ impl<'s> Lexer<'s> {
                 );
                 self.mk(Tok::NotEq, start)
             }
-            (b, _) => {
+            (_, _) => {
                 self.pos += 1;
                 let sp = self.span(start, self.pos);
                 let ch = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();

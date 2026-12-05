@@ -166,6 +166,7 @@ struct Frame {
 
 pub struct MirVm<'a> {
     prog: &'a MirProgram,
+    #[allow(dead_code)]
     an: &'a Analysis,
     print: RefCell<&'a mut dyn FnMut(&str)>,
     /// The chunk-global store (Phase 8). Function bodies address
@@ -230,6 +231,7 @@ impl<'a> MirVm<'a> {
         .help("if you need both, use `copy(x)` before the move")
     }
 
+    #[allow(dead_code)]
     fn dropped_panic(&self, dropped_at: Span, use_at: Span, name: &str) -> Diagnostic {
         Diagnostic::error(
             code::USE_AFTER_MOVE,

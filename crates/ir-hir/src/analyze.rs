@@ -137,6 +137,7 @@ struct Cx {
     scopes: Vec<Scope>,
     /// None = main chunk.
     cur_fn: Option<FuncId>,
+    #[allow(dead_code)]
     file: ir_span::FileId,
     /// `local function` declarations by decl-span key (idempotency
     /// across analysis rounds: each FnInfo is pushed exactly once,
@@ -227,26 +228,6 @@ impl Cx {
 
     fn get_res(&self, span: Span) -> Option<&Res> {
         self.resolutions.get(&self.key(span))
-    }
-
-    /// Current function's local table (mut).
-    fn fn_locals(&mut self) -> &mut Vec<LocalInfo> {
-        let fi = self.cur_fn.expect("local outside function");
-        &mut self.funcs[fi].locals
-    }
-
-    fn set_local_ty(&mut self, idx: LocalIdx, ty: Ty) {
-        match self.cur_fn {
-            Some(f) => self.funcs[f].locals[idx].ty = ty,
-            None => self.globals[idx].ty = ty,
-        }
-    }
-
-    fn local_ty(&self, idx: LocalIdx) -> Ty {
-        match self.cur_fn {
-            Some(f) => self.funcs[f].locals[idx].ty.clone(),
-            None => self.globals[idx].ty.clone(),
-        }
     }
 
     fn err(&mut self, d: Diagnostic) {
@@ -401,10 +382,6 @@ fn hoist_toplevel(cx: &mut Cx, block: &a::Block) {
 
 /// Analyze a `local function`'s body: fresh scope from top, declare
 /// params, check, infer modes and return type.
-fn analyze_local_fn(cx: &mut Cx, fid: FuncId) {
-    analyze_local_fn_with_self(cx, fid, None)
-}
-
 /// `self_res`: the binding for the function's own name (`local
 /// function f` declares f before the body is analyzed, so the body
 /// can call itself). Top-level `function f` uses the hoisted globals
@@ -598,7 +575,7 @@ fn walk_calls_expr(cx: &mut Cx, e: &a::Expr) {
             for a_ in args {
                 walk_calls_expr(cx, a_);
             }
-            for (ns, methods) in cx.namespaces.clone() {
+            for (_ns, methods) in cx.namespaces.clone() {
                 if methods.contains_key(&method.name) {
                     let fid = methods[&method.name];
                     let params = cx.funcs[fid].params.clone();
@@ -623,8 +600,11 @@ fn walk_calls_expr(cx: &mut Cx, e: &a::Expr) {
                 }
             }
         }
-        a::Expr::Field { base, .. } | a::Expr::Index { base, .. } => walk_calls_expr(cx, base),
-        a::Expr::Index { index, .. } => walk_calls_expr(cx, index),
+        a::Expr::Field { base, .. } => walk_calls_expr(cx, base),
+        a::Expr::Index { base, index, .. } => {
+            walk_calls_expr(cx, base);
+            walk_calls_expr(cx, index);
+        }
         a::Expr::Bin { lhs, rhs, .. } => { walk_calls_expr(cx, lhs); walk_calls_expr(cx, rhs); }
         a::Expr::Un { operand, .. } => walk_calls_expr(cx, operand),
         a::Expr::Table { fields, .. } => {
@@ -1211,7 +1191,7 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
     }
     let ty = match e {
         a::Expr::Nil(_) => Ty::Nil,
-        a::Expr::Bool(_, v) => Ty::Bool,
+        a::Expr::Bool(_, _) => Ty::Bool,
         a::Expr::Int(_, _) => Ty::Int,
         a::Expr::Float(_, _) => Ty::Float,
         a::Expr::Str(_, _) => Ty::Str,
@@ -1536,7 +1516,6 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
         a::Expr::Table { fields, .. } => {
             let mut rec = BTreeMap::new();
             let mut arr_elem: Option<Ty> = None;
-            let mut is_array = false;
             let mut is_record = false;
             for f in fields {
                 match f {
@@ -1549,7 +1528,6 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
                         check_expr(cx, key);
                         check_expr(cx, value);
                         // dynamic key: not a record; treat as array-ish unknown
-                        is_array = true;
                     }
                     a::TableField::Pos(value) => {
                         check_expr(cx, value);
@@ -1578,7 +1556,6 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
                                 }
                             }
                         }
-                        is_array = true;
                     }
                 }
             }
@@ -1783,7 +1760,6 @@ fn check_std_call_recv(
 /// `table.remove`, `table.sort`, `table.reverse`) take their array by
 /// exclusive borrow — a `copy()` call or a moved value is rejected.
 fn check_std_args(cx: &mut Cx, f: StdFn, args: &[&a::Expr], span: Span) {
-    use crate::stdfn::Param;
     let full = f.full_name();
     let min = f.min_arity();
     let max = f.max_arity();
@@ -1953,8 +1929,11 @@ fn find_param_use_span(cx: &Cx, fid: FuncId, pidx: LocalIdx) -> Span {
         if out.is_some() { return; }
         match e {
             a::Expr::Var(n) if n.name == *name => *out = Some(n.span),
-            a::Expr::Field { base, .. } | a::Expr::Index { base, .. } => walk_expr(base, name, out),
-            a::Expr::Index { index, .. } => { walk_expr(index, name, out); }
+            a::Expr::Field { base, .. } => walk_expr(base, name, out),
+            a::Expr::Index { base, index, .. } => {
+                walk_expr(base, name, out);
+                walk_expr(index, name, out);
+            }
             a::Expr::Call { func, args, .. } => {
                 walk_expr(func, name, out);
                 for a_ in args { walk_expr(a_, name, out); }
@@ -2385,8 +2364,11 @@ fn moveck_expr_reads(cx: &mut Cx, e: &a::Expr) {
                 }
             }
         }
-        a::Expr::Field { base, .. } | a::Expr::Index { base, .. } => moveck_expr_reads(cx, base),
-        a::Expr::Index { index, .. } => moveck_expr_reads(cx, index),
+        a::Expr::Field { base, .. } => moveck_expr_reads(cx, base),
+        a::Expr::Index { base, index, .. } => {
+            moveck_expr_reads(cx, base);
+            moveck_expr_reads(cx, index);
+        }
         a::Expr::Call { func, args, .. } => {
             moveck_expr_reads(cx, func);
             // consume-mode parameters move their arguments

@@ -47,7 +47,7 @@ pub enum Outcome {
 pub fn run(
     analysis: &Analysis,
     file: FileId,
-    mut on_print: impl FnMut(&str),
+    on_print: impl FnMut(&str),
 ) -> Outcome {
     run_with_budget(analysis, file, MAX_STEPS, on_print)
 }
@@ -136,6 +136,7 @@ pub const MAX_CALL_DEPTH: usize = 512;
 
 struct Vm<'a, 'p> {
     an: &'a Analysis,
+    #[allow(dead_code)]
     file: FileId,
     print: RefCell<&'p mut dyn FnMut(&str)>,
     /// Globals of the chunk, indexed like `program.globals`.
@@ -200,7 +201,7 @@ impl<'a, 'p> Vm<'a, 'p> {
     fn read_var(&self, res: &Res, frame: &Frame) -> Result<Value, Diagnostic> {
         match res {
             Res::Global(i) => Ok(self.globals.borrow()[*i].clone()),
-            Res::Local(f, i) => Ok(frame.locals.borrow().get(*i).cloned().unwrap_or(Value::Nil)),
+            Res::Local(_, i) => Ok(frame.locals.borrow().get(*i).cloned().unwrap_or(Value::Nil)),
             // resolved function references
             Res::NsFunc(ns, name) => {
                 if ns.is_empty() {
@@ -1017,7 +1018,7 @@ impl<'a, 'p> Vm<'a, 'p> {
     fn eval_call(
         &self,
         func: &a::Expr,
-        mut argv: Vec<Value>,
+        argv: Vec<Value>,
         span: Span,
         frame: &Frame,
     ) -> Result<Value, Diagnostic> {
@@ -1072,7 +1073,7 @@ impl<'a, 'p> Vm<'a, 'p> {
                 let (ret, _) = self.call_function(fid, argv, span, frame)?;
                 Ok(ret)
             }
-            Some(Res::Local(f, i)) => {
+            Some(Res::Local(_, i)) => {
                 let v = frame.locals.borrow().get(i).cloned().unwrap_or(Value::Nil);
                 match v {
                     Value::Func(fid) => {
@@ -1110,7 +1111,7 @@ impl<'a, 'p> Vm<'a, 'p> {
                 // a Var or Field that holds a func value
                 // (local f = function; record field u.greet — modules)
                 if let a::Expr::Var(n) = func {
-                    if let Some(Res::Local(f, i)) = self.res(n.span) {
+                    if let Some(Res::Local(_, i)) = self.res(n.span) {
                         if let Some(Value::Func(fid)) = frame.locals.borrow().get(*i).cloned() {
                             let (ret, _) = self.call_function(fid, argv, span, frame)?;
                             return Ok(ret);
@@ -1543,6 +1544,7 @@ impl PlaceCell {
 }
 
 struct Frame {
+    #[allow(dead_code)]
     fid: usize,
     locals: RefCell<Vec<Value>>,
 }

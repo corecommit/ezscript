@@ -83,7 +83,7 @@ pub fn run() -> super::ExitCode {
             println!("  module error");
             continue;
         }
-        let mut all = ir_hir::analyze(&chunk, file_id);
+        let all = ir_hir::analyze(&chunk, file_id);
         let mut errors = all.diags.clone();
         errors.extend(all.program.diags.clone());
         if !errors.is_empty() {

@@ -52,9 +52,6 @@ struct Palette {
 }
 
 impl Palette {
-    fn bold(&self, s: &str) -> String {
-        if self.on { format!("\x1b[1m{s}\x1b[0m") } else { s.to_string() }
-    }
     fn red(&self, s: &str) -> String {
         if self.on { format!("\x1b[1;31m{s}\x1b[0m") } else { s.to_string() }
     }
@@ -134,7 +131,6 @@ fn render_snippet(
         return;
     }
 
-    let first_line = *line_labels.keys().next().unwrap();
     let last_line = *line_labels.keys().next_back().unwrap();
     let width = last_line.to_string().len().max(2);
 

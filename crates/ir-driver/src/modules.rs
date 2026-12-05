@@ -27,10 +27,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ir_diag::{code, Diagnostic};
-use ir_parser::ast::{Block, Expr, FuncName, FnBody, Name, RetStmt, Stmt};
+use ir_parser::ast::{Block, Expr, Name, Stmt};
 use ir_span::Span;
 
 /// One loaded module (its wrapped AST + the export list we found).
+#[allow(dead_code)]
 struct LoadedModule {
     /// `__ir_mod_<n>` — the hoisted wrapper function name.
     fname: String,
@@ -465,7 +466,7 @@ fn rename_block(block: &mut Block, renames: &[(String, String)]) {
 fn rename_expr(e: &mut Expr, renames: &[(String, String)]) {
     match e {
         Expr::Var(n) => {
-            if let Some((_, new)) = renames.iter().find((|(old, _)| *old == n.name)) {
+            if let Some((_, new)) = renames.iter().find(|(old, _)| *old == n.name) {
                 n.name = new.clone();
             }
         }

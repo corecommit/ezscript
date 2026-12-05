@@ -16,7 +16,6 @@
 
 use crate::compile::{compile_program, CodegenOptions};
 use cranelift::codegen::settings::{self, Configurable};
-use cranelift_module::Module;
 use ir_mir::MirProgram;
 use std::io::Write;
 

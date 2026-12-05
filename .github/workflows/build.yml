@@ -20,11 +20,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # windows-latest ships an MSVC toolchain by default, but the
+          # `ir build` link step uses the MinGW `cc` from PATH (C:\mingw64).
+          # Build `ir` for the gnu target so the embedded runtime
+          # matches the linker (see crates/ir-codegen/build.rs).
+          targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-gnu' || '' }}
+      - uses: msys2/setup-msys2@v2
+        if: matrix.os == 'windows-latest'
+        with:
+          # a guaranteed, modern MinGW-w64 gcc on PATH for `ir build`
+          msystem: MingW64
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --workspace
+        run: cargo build --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
+        env:
+          CARGO_TARGET_DIR: ${{ matrix.os == 'windows-latest' && 'target' || '' }}
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
 
   release:
     name: release (${{ matrix.os }})
@@ -46,14 +61,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-gnu' || '' }}
+      - uses: msys2/setup-msys2@v2
+        if: matrix.os == 'windows-latest'
+        with:
+          msystem: MingW64
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
-        run: cargo build --release -p ir-driver
+        run: cargo build --release -p ir-driver ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
       - name: Package
         shell: bash
         run: |
           mkdir -p pkg
-          cp target/release/${{ matrix.binary }} pkg/
+          BIN_DIR=target/release
+          if [ -d "target/x86_64-pc-windows-gnu/release" ]; then
+            BIN_DIR=target/x86_64-pc-windows-gnu/release
+          fi
+          cp "$BIN_DIR/${{ matrix.binary }}" pkg/
           cp -r examples pkg/examples
           cp README.md LICENSE pkg/ 2>/dev/null || true
           cd pkg && 7z a ../${{ matrix.archive }}.zip . || zip -r ../${{ matrix.archive }}.zip .

@@ -323,15 +323,21 @@ impl Cli {
         // Phase 5: native build — Cranelift + cc
         if purpose == FilePurpose::Build {
             let mir = ir_mir::lower::lower_program(&analysis);
-            let name = self
-                .output
-                .clone()
-                .unwrap_or_else(|| {
-                    std::path::Path::new(&path)
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "a.out".into())
-                });
+            // Output name: default to the source stem; add `.exe` on
+            // Windows so the file is directly runnable (and so the
+            // differential harness can spawn it).
+            let default_name = || {
+                let stem = std::path::Path::new(&path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "a.out".into());
+                if cfg!(windows) {
+                    format!("{stem}.exe")
+                } else {
+                    stem
+                }
+            };
+            let name = self.output.clone().unwrap_or_else(default_name);
             let out_dir = std::path::Path::new(".");
             let t0 = std::time::Instant::now();
             match ir_codegen::object::build(&mir, &src, out_dir, &name, self.release) {

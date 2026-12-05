@@ -32,12 +32,22 @@ fn run_native(src: &Path) -> (String, String, i32) {
     // the output name — pin to the temp dir so the harness cwd
     // doesn't matter.
     // unique per-process (three #[test]s run in parallel threads and
-    // same-stem files across directories would collide)
-    let exe = std::env::temp_dir().join(format!(
-        "irr_nd_{}_{}",
-        std::process::id(),
-        src.file_stem().unwrap().to_string_lossy()
-    ));
+    // same-stem files across directories would collide).
+    // `.exe` suffix on Windows: the OS needs it to spawn the file.
+    let exe_name = if cfg!(windows) {
+        format!(
+            "irr_nd_{}_{}.exe",
+            std::process::id(),
+            src.file_stem().unwrap().to_string_lossy()
+        )
+    } else {
+        format!(
+            "irr_nd_{}_{}",
+            std::process::id(),
+            src.file_stem().unwrap().to_string_lossy()
+        )
+    };
+    let exe = std::env::temp_dir().join(exe_name);
     let out = std::process::Command::new(ir_binary())
         .args([
             "build",
@@ -68,7 +78,12 @@ fn run_native(src: &Path) -> (String, String, i32) {
         .output()
         .expect("run native prog");
     let _ = std::fs::remove_file(&exe);
-    let _ = std::fs::remove_file(exe.with_extension("o"));
+    // the object is `<exe name>.o` (build() appends .o to the full name)
+    let _ = std::fs::remove_file({
+        let mut o = exe.clone().into_os_string();
+        o.push(".o");
+        std::path::PathBuf::from(o)
+    });
     let stderr = if build_err.trim().is_empty() {
         String::from_utf8_lossy(&run.stderr).to_string()
     } else {

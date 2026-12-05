@@ -11,7 +11,8 @@ use std::process::Command;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let ws = manifest.parent().unwrap().to_path_buf();
+    // crates/ir-codegen -> crates -> <workspace root>
+    let ws = manifest.parent().unwrap().parent().unwrap().to_path_buf();
 
     println!("cargo:rerun-if-changed={}", ws.join("crates/ir-rt/src").display());
     println!("cargo:rerun-if-changed={}", ws.join("crates/ir-rt/Cargo.toml").display());
@@ -29,19 +30,32 @@ fn main() {
         panic!("cargo build -p ir-rt (staticlib) failed");
     }
 
-    // locate the produced libir_rt.a
+    // locate the produced static library. The file name depends on the
+    // target: `libir_rt.a` (Unix, windows-gnu) or `ir_rt.lib` (windows-msvc).
     let host = host_triple();
-    let candidates = [
-        ws.join(format!("target/rt-build/{host}/release/libir_rt.a")),
-        ws.join("target/rt-build/release/libir_rt.a"),
-    ];
+    let names = ["libir_rt.a", "ir_rt.lib"];
+    let mut candidates = Vec::new();
+    for name in names {
+        candidates.push(ws.join(format!("target/rt-build/{host}/release/{name}")));
+        candidates.push(ws.join(format!("target/rt-build/release/{name}")));
+    }
     let lib = candidates
         .iter()
         .find(|p| p.exists())
-        .unwrap_or_else(|| panic!("libir_rt.a not found after building ir-rt"));
+        .unwrap_or_else(|| {
+            panic!(
+                "ir-rt static library not found after building ir-rt; looked in:\n{}",
+                candidates
+                    .iter()
+                    .map(|p| format!("  {}", p.display()))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        });
 
+    // Always stored under one fixed name in OUT_DIR so object.rs does not care.
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("libir_rt.a");
-    std::fs::copy(lib, &out).expect("copy libir_rt.a into OUT_DIR");
+    std::fs::copy(lib, &out).expect("copy ir-rt static library into OUT_DIR");
 
     println!("cargo:rustc-env=IRR_RT_STATICLIB={}", out.display());
 }

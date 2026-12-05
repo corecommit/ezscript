@@ -15,3 +15,8 @@ ir-hir = { path = "../ir-hir" }
 
 [lib]
 crate-type = ["rlib", "staticlib"]
+# The runtime references symbols that only generated programs define
+# (irr_main, IRR_KEYS, ...), so a libtest executable for it cannot link
+# on MSVC. It has no unit tests anyway.
+test = false
+doctest = false

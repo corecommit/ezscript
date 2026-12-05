@@ -47,7 +47,7 @@ fn fmt_check_mode_flags_unformatted() {
     assert!(!out.status.success(), "check mode must fail on unformatted input");
     assert_eq!(std::fs::read_to_string(&p).unwrap(), before, "check mode must not write");
     // format, then check passes
-    Command::new(ir_binary()).args(["fmt", p.to_str().unwrap()]).output().unwrap().status.success();
+    let _ = Command::new(ir_binary()).args(["fmt", p.to_str().unwrap()]).output().unwrap().status.success();
     let out = Command::new(ir_binary())
         .args(["fmt", p.to_str().unwrap()])
         .env("IRR_FMT_CHECK", "1")

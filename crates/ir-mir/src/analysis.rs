@@ -676,7 +676,6 @@ fn loop_member_blocks(f: &MirFn, headers: &BTreeSet<usize>) -> BTreeSet<usize> {
 
 #[cfg(test)]
 mod borrow_tests {
-    use super::*;
     use crate::lower::lower_program;
     use ir_hir::analyze;
     use ir_lexer::tokenize;

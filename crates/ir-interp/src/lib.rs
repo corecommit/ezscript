@@ -1730,7 +1730,7 @@ mod tests {
     use ir_hir::analyze;
     use ir_lexer::tokenize;
     use ir_parser::parse;
-    use ir_span::{FileId, SourceMap};
+    use ir_span::SourceMap;
 
     /// Compile + run, returning (stdout lines, panic diagnostic).
     /// Runs on a 64 MB stack thread (the tree-walker needs real stack

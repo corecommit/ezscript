@@ -479,7 +479,6 @@ impl MirFn {
 #[cfg(test)]
 mod tests {
     use crate::lower::lower_program;
-    use crate::MirProgram;
     use crate::printer::print_fn;
     use ir_diag::Level;
     use ir_lexer::tokenize;
@@ -665,7 +664,6 @@ mod tests {
 
 #[cfg(test)]
 mod interp_tests {
-    use super::*;
     use crate::analysis;
     use crate::interp::{self, Outcome};
     use crate::lower::lower_program;

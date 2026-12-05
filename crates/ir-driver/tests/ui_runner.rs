@@ -13,7 +13,7 @@
 //! `panics/`, `memory/` (one memory bug per file, phase-tagged).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn repo_root() -> PathBuf {

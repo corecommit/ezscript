@@ -1289,6 +1289,9 @@ impl<'a, 'p> Vm<'a, 'p> {
 
     /// Execute a standard-library function (SPEC §13).
     fn call_std(&self, f: StdFn, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+        if matches!(f, StdFn::TableMap | StdFn::TableFilter) {
+            return self.call_hof(f, argv, span);
+        }
         stdexec::call_std(&TreeHost, f, &argv).map_err(|msg| {
             Diagnostic::error(
                 code::BAD_OPERATION,
@@ -1296,6 +1299,55 @@ impl<'a, 'p> Vm<'a, 'p> {
                 span,
             )
         })
+    }
+
+    /// `table.map(xs, f)` / `table.filter(xs, f)` (Phase 8): the
+    /// higher-order std calls. The callback is an Iridium function
+    /// value; each element is passed as its single argument (consume
+    /// semantics: the callee owns the element, exactly like a direct
+    /// call). The input array is only READ — `xs` stays usable after.
+    fn call_hof(&self, f: StdFn, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+        let name = f.full_name();
+        let arr = match argv.first() {
+            Some(Value::Array(a)) => a.clone(),
+            _ => {
+                return Err(Diagnostic::error(
+                    code::BAD_OPERATION,
+                    format!("{name}: the first argument must be an array"),
+                    span,
+                ))
+            }
+        };
+        let fid = match argv.get(1) {
+            Some(Value::Func(fid)) => *fid,
+            _ => {
+                return Err(Diagnostic::error(
+                    code::BAD_OPERATION,
+                    format!("{name}: the second argument must be a function"),
+                    span,
+                ))
+            }
+        };
+        // dummy frame: call_function builds the callee's own frame
+        let frame = Frame {
+            fid: usize::MAX,
+            locals: RefCell::new(Vec::new()),
+        };
+        let items = arr.borrow().clone();
+        let mut out: Vec<Value> = Vec::new();
+        for v in items {
+            let keep = v.clone();
+            let (r, _) = self.call_function(fid, vec![v], span, &frame)?;
+            match f {
+                StdFn::TableFilter => {
+                    if r.truthy() {
+                        out.push(keep);
+                    }
+                }
+                _ => out.push(r),
+            }
+        }
+        Ok(Value::Array(Rc::new(RefCell::new(out))))
     }
 
     /// Lua-style rendering for print/tostring.

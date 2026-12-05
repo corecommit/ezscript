@@ -272,3 +272,56 @@ cargo test             # the 68-test suite (runs the Examples too)
 
 The CI workflow does the same on every push, and builds release
 binaries for Windows (.exe) and Linux on every `v*` tag.
+
+
+## `ir fmt` — formatting (Phase 8)
+
+`ir fmt FILE` pretty-prints an Iridium source file **in place**:
+4-space indent, one statement per line, canonical spacing. It is
+idempotent (`fmt(fmt(x)) == fmt(x)`).
+
+```bash
+ir fmt main.ir            # rewrite in place
+IRR_FMT_CHECK=1 ir fmt main.ir   # exit 1 if it WOULD change (CI mode)
+```
+
+Notes:
+- `local function f()` declarations keep their form — they are NOT
+  rewritten to `local f = function(...)`: the declaration hoists the
+  name for recursion, the assignment does not.
+- Comments and blank lines are not preserved (the formatter works on
+  the AST, which does not carry them).
+
+## `ir repl` — interactive mode (Phase 8)
+
+`ir repl` starts a line-oriented REPL. State persists across lines
+(each entry re-checks and re-runs a growing program, so `local`
+bindings from earlier lines stay in scope). Bare expressions echo
+their value; `exit`, `quit` or Ctrl-D leave.
+
+```
+$ ir repl
+Iridium REPL (v0.2) — Ctrl-D to exit
+ir> local x = 21
+ir> x * 2
+42
+ir> string.upper("hi")
+HI
+ir> exit
+```
+
+Runtime panics print their diagnostic but do not kill the session;
+compile errors in a line leave the prelude untouched.
+
+## Benchmarks (Phase 8)
+
+`benchmarks/` holds four small programs (fib, sieve, strings,
+map/filter) sized to the interpreter's step budget.
+`scripts/bench.sh` runs each on **all three tiers** (tree, mir,
+native via `ir build`), reports median wall time, and **fails if the
+tiers disagree on output**:
+
+```bash
+cargo build --release -p ir-driver
+./scripts/bench.sh            # add --quick for a single pass
+```

@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "ir-codegen"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "cranelift",
  "cranelift-module",
@@ -283,14 +283,14 @@ dependencies = [
 
 [[package]]
 name = "ir-diag"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-span",
 ]
 
 [[package]]
 name = "ir-driver"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-codegen",
  "ir-diag",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "ir-hir"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-lexer",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "ir-interp"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-hir",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "ir-lexer"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-span",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "ir-mir"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-hir",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "ir-parser"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-lexer",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "ir-rt"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "ir-diag",
  "ir-hir",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "ir-span"
-version = "0.2.0"
+version = "0.4.0"
 
 [[package]]
 name = "libc"

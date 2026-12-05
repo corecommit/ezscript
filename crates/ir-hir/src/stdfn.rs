@@ -200,7 +200,8 @@ impl StdFn {
             StringLen | StringUpper | StringLower | StringTrim | TableSort | TableReverse => 1,
             StringRep | StringFind | StringStarts | StringEnds | StringSplit | TableInsert
             | TableRemove | TableContains => 2,
-            StringSub | StringByte | TableConcat | TableMap | TableFilter => 3,
+            StringSub | StringByte | TableConcat => 3,
+            TableMap | TableFilter => 2,
             StringFormat | StringChar => usize::MAX, // 1+ / 2+ variadic
             MathAbs | MathFloor | MathCeil | MathSqrt => 1,
             MathSin | MathCos | MathTan => 1,

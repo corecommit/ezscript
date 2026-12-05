@@ -27,6 +27,7 @@
 
 use crate::{Block, BlockId, Callee, Const, MirFn, Operand, Place, Stmt, Term};
 use ir_hir::{Analysis, Builtin, Mode, Res, Ty};
+use ir_parser::ast::Name;
 use ir_parser::{ast as a, BinOp, UnOp};
 use ir_span::Span;
 use std::collections::BTreeMap;
@@ -38,6 +39,11 @@ pub struct MirProgram {
     /// Function id -> MIR function index (identical order, but main is
     /// appended last as `funcs[len]`).
     pub main: usize,
+    /// Number of chunk globals (the main chunk's slots 0..N). Function
+    /// bodies address them as `Place::Global(i)`; the store is filled
+    /// by the main prologue (`Stmt::BindGlobal`) and kept live by the
+    /// executor for the whole run. Phase 8.
+    pub n_globals: usize,
 }
 
 /// Lower every function plus the top-level chunk. Panics are turned
@@ -59,7 +65,7 @@ pub fn lower_program(an: &Analysis) -> MirProgram {
     let main = lower_chunk(an);
     let main_idx = funcs.len();
     funcs.push(main);
-    MirProgram { funcs, main: main_idx }
+    MirProgram { funcs, main: main_idx, n_globals: an.program.globals.len() }
 }
 
 /// Map from an AST span key to the resolution — same keying the
@@ -152,7 +158,16 @@ fn lower_fn(
     b.finish()
 }
 
-/// The top-level chunk: globals are its locals.
+/// The top-level chunk: globals are its locals. Its FIRST statements
+/// publish each global slot into the runtime global store
+/// (`Stmt::BindGlobal`), so function bodies — which address globals
+/// as `Place::Global` — read the same storage the chunk writes. After
+/// the prologue, chunk-local `Place::Local(i)` and the store's
+/// `Global(i)` alias the same value only through the executor keeping
+/// them in sync: chunk writes go to both (the executor's BindGlobal
+/// is re-executed per write is NOT needed — writes through `Assign`
+/// on a Local slot in main are mirrored by the executor: main's frame
+/// slots ARE the store; see interp.rs).
 fn lower_chunk(an: &Analysis) -> MirFn {
     let mut slots = Slots::new();
     let mut param_ids: Vec<usize> = Vec::new();
@@ -160,7 +175,11 @@ fn lower_chunk(an: &Analysis) -> MirFn {
         slots.named(&g.name, g.span, g.ty.is_owning(), g.ty.clone());
     }
     let _ = &mut param_ids;
-    let mut b = Builder::new(an, slots, "main".to_string(), Vec::new());
+    let mut b = Builder::new_main(an, slots, "main".to_string(), Vec::new());
+    // prologue: publish every global slot into the store
+    for (i, g) in an.program.globals.iter().enumerate() {
+        b.push_stmt(Stmt::BindGlobal { idx: i, span: g.span });
+    }
     b.block(&an.program.main, ROOT);
     b.finish()
 }
@@ -175,6 +194,10 @@ struct Builder<'a> {
     slots: Slots,
     fname: String,
     params: Vec<usize>,
+    /// True while lowering the top-level chunk: global resolutions
+    /// map to plain `Local` slots there (main's slots 0..N ARE the
+    /// globals). Function bodies use `Place::Global` instead.
+    is_main: bool,
     blocks: Vec<Block>,
     /// Current block being filled.
     cur: Vec<Stmt>,
@@ -226,6 +249,7 @@ impl<'a> Builder<'a> {
             slots,
             fname,
             params,
+            is_main: false,
             blocks: vec![entry],
             cur: Vec::new(),
             cur_id: 0,
@@ -237,6 +261,13 @@ impl<'a> Builder<'a> {
             sealed: std::collections::BTreeSet::new(),
             pending_callee: None,
         }
+    }
+
+    /// The main chunk's builder: global references stay direct slots.
+    fn new_main(an: &'a Analysis, slots: Slots, fname: String, params: Vec<usize>) -> Builder<'a> {
+        let mut b = Builder::new(an, slots, fname, params);
+        b.is_main = true;
+        b
     }
 
     fn push_stmt(&mut self, s: Stmt) {
@@ -352,16 +383,22 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Resolve a name-use span to a place (local within this fn, or a
-    /// global slot). Returns None when unresolved.
-    fn place_for(&self, span: Span) -> Option<usize> {
+    /// Resolve a name-use span to a place. Function locals map to
+    /// `Local(idx)` (slot ids mirror the HIR tables exactly, so a
+    /// resolution index IS a slot id). Globals map to `Local(idx)` in
+    /// the main chunk (its slots ARE the globals) and to
+    /// `Global(idx)` inside function bodies — Phase 8: the function's
+    /// own frame must not be addressed by a global index. Returns
+    /// None when unresolved.
+    fn place_for(&self, span: Span) -> Option<Place> {
         // Slot ids are allocated to mirror the HIR tables exactly
         // (function locals in HIR order; chunk globals in table
         // order), so a resolution index IS a slot id.
         let res = self.an.resolutions.get(&(span.lo, span.hi))?;
         match res {
-            Res::Local(_, idx) => Some(*idx),
-            Res::Global(idx) => Some(*idx),
+            Res::Local(_, idx) => Some(Place::Local(*idx)),
+            Res::Global(idx) if self.is_main => Some(Place::Local(*idx)),
+            Res::Global(idx) => Some(Place::Global(*idx)),
             _ => None,
         }
     }
@@ -391,9 +428,46 @@ impl<'a> Builder<'a> {
             a::Expr::Float(_, f) => Operand::Const(Const::Float(*f)),
             a::Expr::Str(_, s) => Operand::Const(Const::Str(s.clone())),
             a::Expr::Var(n) => {
+                // A top-level function used as a VALUE (`local g = f`,
+                // `table.map(xs, double)`, `print(f)`): resolves to
+                // its fid — no storage involved, exactly how the
+                // tree-walker resolves these at read time. (Phase 8;
+                // previously this produced nil.)
+                match res_of(self.an, n.span) {
+                    Some(Res::NsFunc(ns, name)) if ns.is_empty() => {
+                        let fid = name.parse().unwrap_or(usize::MAX);
+                        return Operand::Const(Const::Func(fid));
+                    }
+                    // function-typed local/global used as a value
+                    Some(Res::Local(of, idx)) => {
+                        let ty = self
+                            .an
+                            .program
+                            .funcs
+                            .get(of)
+                            .and_then(|f_| f_.locals.get(idx))
+                            .map(|l| l.ty.clone())
+                            .unwrap_or(Ty::Unknown);
+                        if let Ty::Func(fid) = ty {
+                            return Operand::Const(Const::Func(fid));
+                        }
+                    }
+                    Some(Res::Global(idx)) => {
+                        let ty = self
+                            .an
+                            .program
+                            .globals
+                            .get(idx)
+                            .map(|g| g.ty.clone())
+                            .unwrap_or(Ty::Unknown);
+                        if let Ty::Func(fid) = ty {
+                            return Operand::Const(Const::Func(fid));
+                        }
+                    }
+                    _ => {}
+                }
                 let ty = ty_of(self.an, n.span);
-                if let Some(slot) = self.place_for(n.span) {
-                    let p = Place::local(slot);
+                if let Some(p) = self.place_for(n.span) {
                     if ty.is_copy() || borrow {
                         Operand::Copy(p)
                     } else {
@@ -736,13 +810,24 @@ impl<'a> Builder<'a> {
                 out
             }
             a::Expr::Function { span, .. } => {
-                // `local function` bindings never reach here (handled
-                // by the Local arm); a stray closure is a front-end
-                // error already reported. Materialize nil.
-                let out = Place::local(self.slots.temp(Ty::Func(usize::MAX)));
+                // A function VALUE (`local g = f` where f is a top-level
+                // function, or the record literal `{ greet = mod0_greet }`
+                // of a module's exports). The fid comes from the use
+                // site's HIR type (Ty::Func) or the resolution
+                // (NsFunc("", "<fid>") for top-level declarations).
+                let fid = match ty_of(self.an, *span) {
+                    Ty::Func(f) => f,
+                    _ => match res_of(self.an, *span) {
+                        Some(Res::NsFunc(ns, name)) if ns.is_empty() => {
+                            name.parse().unwrap_or(usize::MAX)
+                        }
+                        _ => usize::MAX,
+                    },
+                };
+                let out = Place::local(self.slots.temp(Ty::Func(fid)));
                 self.push_stmt(Stmt::Assign {
                     place: out.clone(),
-                    value: Operand::Const(Const::Nil),
+                    value: Operand::Const(Const::Func(fid)),
                     span: *span,
                 });
                 out
@@ -858,10 +943,17 @@ impl<'a> Builder<'a> {
                 for (i, (n, _)) in names.iter().enumerate() {
                     let ty = ty_of(self.an, n.span);
                     // decl spans resolve through the HIR table; fall
-                    // back to allocating (unresolved = earlier error)
-                    let slot = self
-                        .place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, ty.is_owning(), ty.clone()));
+                    // back to allocating (unresolved = earlier error).
+                    // Function bodies: Res::Local -> Local slot. Main
+                    // chunk: top-level `local` = a global, but is_main
+                    // maps it to its Local slot (main's slots ARE the
+                    // globals). A Global place here would mean a
+                    // function-body decl resolving to a chunk global —
+                    // impossible by the analysis rules; allocate fresh.
+                    let slot = match self.place_for(n.span) {
+                        Some(Place::Local(l)) => l,
+                        _ => self.slots.named(&n.name, n.span, ty.is_owning(), ty.clone()),
+                    };
                     let value = match init.get(i) {
                         Some(e) => self.expr(e),
                         None => Operand::Const(Const::Nil),
@@ -1022,9 +1114,17 @@ impl<'a> Builder<'a> {
                 // init: i = start; step_temp = step (constant)
                 self.seal(Term::Goto(init));
                 self.switch_to(init);
-                let ivar = self
+                // the loop var is always a fresh function-local (the
+                // analysis declares it in the loop's scope), so
+                // place_for gives Local; a Global only in main (where
+                // it is a direct slot)
+                let ivar_place = self
                     .place_for(var.span)
-                    .unwrap_or_else(|| self.slots.named(&var.name, var.span, false, ty_of(self.an, var.span)));
+                    .unwrap_or_else(|| Place::local(self.slots.named(&var.name, var.span, false, ty_of(self.an, var.span))));
+                let ivar = match ivar_place {
+                    Place::Local(l) => l,
+                    _ => self.slots.named(&var.name, var.span, false, ty_of(self.an, var.span)),
+                };
                 let sv = self.expr(start);
                 self.push_stmt(Stmt::Assign {
                     place: Place::local(ivar),
@@ -1105,17 +1205,26 @@ impl<'a> Builder<'a> {
                 if let a::Expr::Call { func, args, .. } = iter {
                     if let a::Expr::Var(f) = &**func {
                         if (f.name == "ipairs" || f.name == "pairs") && args.len() == 1 {
-                        if let Some(root) = self.place_for(args[0].span()) {
-                            // snapshot: items = copy(xs)
-                            let snap_ty = ty_of(self.an, args[0].span());
-                            let snap = self.slots.temp(snap_ty);
+                            if let Some(root_src) = self.place_for(args[0].span()) {
+                                // snapshot: items = copy(xs). The root
+                                // may be a Global place (iterating a
+                                // chunk global from inside a function)
+                                // — DeepCopy reads it fine either way.
+                                let snap_ty = ty_of(self.an, args[0].span());
+                                let snap = self.slots.temp(snap_ty);
                                 self.push_stmt(Stmt::DeepCopy {
                                     place: Place::local(snap),
-                                    base: Operand::Copy(Place::local(root)),
+                                    base: Operand::Copy(root_src.clone()),
                                     span: args[0].span(),
                                 });
                                 items_place = Some(Place::local(snap));
-                                iterated = Some(root);
+                                // IR0502 keys off the ROOT local; a
+                                // Global root cannot be a loop-local
+                                // mutation candidate.
+                                iterated = match root_src {
+                                    Place::Local(l) => Some(l),
+                                    _ => None,
+                                };
                             } else {
                                 // expression table (e.g. ipairs({1,2})):
                                 // lower it to a temp
@@ -1139,15 +1248,16 @@ impl<'a> Builder<'a> {
                     value: Operand::Const(Const::Int(0)),
                     span: iter.span(),
                 });
-                // k/v bindings
-                let kvar = names.first().map(|n| {
-                    self.place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, false, ty_of(self.an, n.span)))
-                });
-                let vvar = names.get(1).map(|n| {
-                    self.place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, true, ty_of(self.an, n.span)))
-                });
+                // k/v bindings (loop-scoped: always function locals; a
+                // Global place only in main, where it is a direct slot)
+                let to_local = |b: &mut Self, n: &Name, owning: bool| -> usize {
+                    match b.place_for(n.span) {
+                        Some(Place::Local(l)) => l,
+                        _ => b.slots.named(&n.name, n.span, owning, ty_of(b.an, n.span)),
+                    }
+                };
+                let kvar = names.first().map(|n| to_local(self, n, false));
+                let vvar = names.get(1).map(|n| to_local(self, n, true));
 
                 let header = self.new_block();
                 let body_blk = self.new_block();
@@ -1294,8 +1404,8 @@ impl<'a> Builder<'a> {
                 self.seal(Term::Goto(target));
             }
             S::Drop(n, sp) => {
-                if let Some(slot) = self.place_for(n.span) {
-                    self.push_stmt(Stmt::Drop(Place::local(slot), *sp));
+                if let Some(place) = self.place_for(n.span) {
+                    self.push_stmt(Stmt::Drop(place, *sp));
                 }
             }
         }
@@ -1305,10 +1415,10 @@ impl<'a> Builder<'a> {
         let span = target.span().to(value.span());
         match target {
             a::Expr::Var(n) => {
-                if let Some(slot) = self.place_for(n.span) {
+                if let Some(place) = self.place_for(n.span) {
                     let v = self.expr(value);
                     self.push_stmt(Stmt::Assign {
-                        place: Place::local(slot),
+                        place,
                         value: v,
                         span: n.span,
                     });
@@ -1343,9 +1453,9 @@ impl<'a> Builder<'a> {
     fn store(&mut self, target: &a::Expr, value: Operand, span: Span) {
         match target {
             a::Expr::Var(n) => {
-                if let Some(slot) = self.place_for(n.span) {
+                if let Some(place) = self.place_for(n.span) {
                     self.push_stmt(Stmt::Assign {
-                        place: Place::local(slot),
+                        place,
                         value,
                         span,
                     });

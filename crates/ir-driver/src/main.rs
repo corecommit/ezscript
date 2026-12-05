@@ -12,7 +12,9 @@
 
 use std::process::ExitCode;
 
+mod fmt;
 mod modules;
+mod repl;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,6 +64,10 @@ enum Command {
     /// Phase 5: compile to a native executable.
     Build { file: String },
     Explain { code: String },
+    /// Phase 8: format a source file in place.
+    Fmt { file: String },
+    /// Phase 8: interactive read-eval-print loop.
+    Repl,
     Version,
 }
 
@@ -117,6 +123,16 @@ impl Cli {
                         _ => Command::Check { file },
                     });
                 }
+                "fmt" => {
+                    let f = it
+                        .next()
+                        .ok_or_else(|| "`ir fmt` needs a file".to_string())?
+                        .clone();
+                    cmd = Some(Command::Fmt { file: f });
+                }
+                "repl" => {
+                    cmd = Some(Command::Repl);
+                }
                 "explain" => {
                     let code = it
                         .next()
@@ -163,8 +179,14 @@ impl Cli {
 
     fn run(self) -> ExitCode {
         match &self.cmd {
+            Command::Fmt { file } => {
+                return self.cmd_fmt(&file);
+            }
+            Command::Repl => {
+                return self.cmd_repl();
+            }
             Command::Version => {
-                println!("ir {} (phase 2: checked-memory interpreter)", env!("CARGO_PKG_VERSION"));
+                println!("ir {} (phase 8: modules, native backend, tooling)", env!("CARGO_PKG_VERSION"));
                 ExitCode::SUCCESS
             }
             Command::Explain { code } => self.explain(code),
@@ -382,6 +404,57 @@ impl Cli {
             out.push_str(&ir_diag::render_all(diags, sm, self.color));
         }
         eprint!("{out}");
+    }
+
+    /// `ir fmt FILE`: parse, pretty-print, write back. Prints a diff
+    /// summary line like rustfmt. `--check` (as `ir fmt FILE` with
+    /// env IRR_FMT_CHECK=1) only verifies.
+    fn cmd_fmt(&self, file: &str) -> ExitCode {
+        let src = match std::fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: cannot read {file}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut sm = ir_span::SourceMap::new();
+        let file_id = sm.load(file, src.clone());
+        let (toks, lex_errs) = ir_lexer::tokenize(file_id, &src);
+        if !lex_errs.is_empty() {
+            eprintln!("error: {file} does not lex");
+            return ExitCode::FAILURE;
+        }
+        let (chunk, p_errs) = ir_parser::parse(toks);
+        if !p_errs.is_empty() {
+            eprintln!("error: {file} does not parse");
+            return ExitCode::FAILURE;
+        }
+        let formatted = crate::fmt::fmt_source(&chunk.block);
+        if std::env::var_os("IRR_FMT_CHECK").is_some() {
+            if formatted == src {
+                println!("{file}: already formatted");
+                return ExitCode::SUCCESS;
+            }
+            println!("{file}: would be reformatted");
+            return ExitCode::FAILURE;
+        }
+        if formatted == src {
+            println!("{file}: already formatted");
+            return ExitCode::SUCCESS;
+        }
+        if std::fs::write(file, &formatted).is_err() {
+            eprintln!("error: cannot write {file}");
+            return ExitCode::FAILURE;
+        }
+        println!("{file}: reformatted");
+        ExitCode::SUCCESS
+    }
+
+    /// `ir repl`: line-oriented REPL. Each line is wrapped as a chunk;
+    /// `local` declarations persist across lines by accumulating them
+    /// into a prelude.
+    fn cmd_repl(&self) -> ExitCode {
+        crate::repl::run()
     }
 
     fn print_modes(&self, an: &ir_hir::Analysis) {

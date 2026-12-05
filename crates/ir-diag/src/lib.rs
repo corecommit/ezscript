@@ -55,6 +55,9 @@ pub mod code {
     // emits these only for the cases Phase 1 can prove)
     pub const MUTATE_DURING_ITERATION: &str = "IR0502";
     pub const CONFLICTING_MODES: &str = "IR0510";
+    /// Phase 8 NLL: a value is moved or consumed while a loan on it
+    /// (an iteration snapshot) is still live.
+    pub const BORROW_CONFLICT: &str = "IR0503";
     // runtime
     pub const OVERFLOW: &str = "IR0601";
     pub const DIVIDE_BY_ZERO: &str = "IR0602";

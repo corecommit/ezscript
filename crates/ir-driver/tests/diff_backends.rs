@@ -78,3 +78,16 @@ fn diff_examples() {
         check_pair(&src);
     }
 }
+
+#[test]
+fn diff_ui_modules() {
+    // Phase 8 regression net: module exports are chunk globals; the
+    // MIR tier reads them through Place::Global (function bodies) —
+    // tree and MIR must agree byte-for-byte.
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ui/modules");
+    let cases = collect(&base);
+    assert!(!cases.is_empty(), "no module UI cases found");
+    for src in cases {
+        check_pair(&src);
+    }
+}

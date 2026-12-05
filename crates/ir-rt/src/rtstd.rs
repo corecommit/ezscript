@@ -195,6 +195,14 @@ pub extern "C" fn irrt_std(
     } else {
         unsafe { std::slice::from_raw_parts(argv, argc as usize).to_vec() }
     };
+    // table.map/filter (Phase 8): call back into compiled user
+    // functions through the codegen-generated `irr_dispatch`
+    // trampoline — element-at-a-time, same as the interpreters.
+    if matches!(f, StdFn::TableMap | StdFn::TableFilter) {
+        let v = rt_hof(f, &args, site);
+        unsafe { *out = v };
+        return;
+    }
     match stdexec::call_std(&RtHost, f, &args) {
         Ok(v) => unsafe {
             *out = v;
@@ -202,5 +210,64 @@ pub extern "C" fn irrt_std(
         Err(msg) => {
             crate::rt_std_panic(&f.full_name(), &msg, site);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// table.map/filter (Phase 8): call back into compiled user functions
+// ---------------------------------------------------------------------------
+
+extern "C" {
+    /// Codegen-generated trampoline: call user fn `fid` with the
+    /// (argc, argv, ret) pointer ABI.
+    fn irr_dispatch(fid: i64, argc: i32, argv: *const Val, ret: *mut Val);
+}
+
+fn rt_hof(f: StdFn, args: &[Val], site: u32) -> Val {
+    use crate::{val_clone, val_drop};
+    let name = f.full_name();
+    let bad = |msg: String| -> ! {
+        crate::rt_std_panic(&name, &msg, site);
+    };
+    let arr = match args.first() {
+        Some(v) if v.tag == crate::TAG_ARRAY => v.payload as *mut crate::IrArray,
+        _ => bad("the first argument must be an array".into()),
+    };
+    let fid = match args.get(1) {
+        Some(v) if v.tag == crate::TAG_FUNC => v.payload as i64,
+        _ => bad("the second argument must be a function".into()),
+    };
+    let n = crate::array_len(arr);
+    let mut out: Vec<Val> = Vec::new();
+    for i in 0..n {
+        let elem = crate::array_get(arr, i);
+        // argv owns a ref (call semantics); elem is borrowed from arr
+        let mut argv = [val_clone(&elem)];
+        let mut ret = crate::Val::nil();
+        unsafe { irr_dispatch(fid, 1, argv.as_ptr(), &mut ret) };
+        if matches!(f, StdFn::TableFilter) {
+            let keep = val_clone(&elem);
+            if ret.truthy() {
+                out.push(keep);
+            } else {
+                val_drop(&keep);
+            }
+        } else {
+            out.push(ret); // ret owns the returned ref
+        }
+        val_drop(&mut argv[0]);
+    }
+    // hand the result to the caller through irrt_std's out slot: the
+    // trampoline has already returned; rebuild via the host's mk_array
+    // semantics (each out element +1)
+    let cloned: Vec<Val> = out.iter().map(val_clone).collect();
+    let a = crate::array_from_vec(cloned);
+    for v in out {
+        val_drop(&v);
+    }
+    Val {
+        tag: crate::TAG_ARRAY,
+        pad: [0; 7],
+        payload: a as u64,
     }
 }

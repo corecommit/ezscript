@@ -1,3 +1,48 @@
+## [0.4.0] — Phase 8: tooling, NLL borrows, HOF execution
+
+### Added
+- **`table.map` / `table.filter` execute on all three tiers** (were
+  type-checked only): interpreters call back element-at-a-time; the
+  native tier dispatches through a generated `irr_dispatch` trampoline.
+  Functions as values (`print(f)`, `local g = f`, map/filter
+  callbacks) print `function` and lower to `Const::Func` on MIR.
+- **NLL-style borrow checking (IR0503)**: `ipairs`/`pairs` snapshots
+  create loans whose region runs from creation to the snapshot's last
+  use through the CFG (loops keep the loan live across the body).
+  Moving the borrowed value inside the region is a compile error with
+  the borrow point and the move site labelled.
+- **`ir fmt`**: AST-level formatter (4-space indent, canonical
+  spacing, idempotent). `IRR_FMT_CHECK=1` for check-only mode.
+  `local function f()` declarations are preserved (not rewritten to
+  `local f = function`, which would break name hoisting/recursion).
+- **`ir repl`**: line-oriented REPL; state persists across lines
+  (whole-program re-check on a growing prelude), bare expressions
+  echo their value, errors do not kill the session.
+- **Benchmarks**: `benchmarks/` (fib, sieve, strings, map/filter) +
+  `scripts/bench.sh` — times all three tiers and cross-checks their
+  outputs (mismatch = failure).
+
+### Fixed
+- **MIR/native read the wrong slot for chunk globals inside function
+  bodies** (Phase 7 limitation #2): `place_for` mapped `Res::Global`
+  to `Place::Local`, but slot ids inside a function are its own
+  locals — module exports read a neighbouring slot (e.g. `version`
+  showing a parameter's value). Globals in function bodies now lower
+  to `Place::Global` backed by a runtime global store (MIR: mirrored
+  `globals` vec; native: `irrt_galloc/gget/gset` + main-chunk
+  publish/mirror). The native tier releases the store before the
+  leak report (globals held values are not IR0620 leaks, matching
+  the interpreters' drop-at-exit).
+- Function values materialized as `nil` on MIR/native (module export
+  records showed `greet = nil`).
+- `table.map`/`table.filter` arity was 3, should be 2.
+
+### Tests
+- 115 total (from 107): modules now in BOTH differential suites
+  (tree↔mir, interp↔native) — the missing net that let the globals
+  bug through; NLL unit + UI snapshot; fmt/repl integration (4);
+  map/filter UI snapshot.
+
 ## [0.3.0] — Phase 6+7: standard library and modules
 
 ### Added

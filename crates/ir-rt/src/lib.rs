@@ -62,6 +62,9 @@ pub const TAG_FLOAT: u8 = 3;
 pub const TAG_STR: u8 = 4;
 pub const TAG_ARRAY: u8 = 5;
 pub const TAG_RECORD: u8 = 6;
+/// A function value (Phase 8): payload is the fid. Refcount-free,
+/// printed as `function`, called by dispatching to `irrf_<fid>`.
+pub const TAG_FUNC: u8 = 8;
 
 #[repr(C)]
 pub struct RcHeader {
@@ -144,6 +147,12 @@ impl Val {
     pub fn moved(site: u32) -> Val {
         Val { tag: TAG_MOVED, pad: [0; 7], payload: site as u64 }
     }
+    pub fn func(fid: usize) -> Val {
+        Val { tag: TAG_FUNC, pad: [0; 7], payload: fid as u64 }
+    }
+    pub fn as_func(&self) -> usize {
+        self.payload as usize
+    }
 
     pub fn as_int(&self) -> i64 {
         self.payload as i64
@@ -186,6 +195,7 @@ impl Val {
             TAG_STR => "string",
             TAG_ARRAY => "array",
             TAG_RECORD => "record",
+            TAG_FUNC => "function",
             TAG_MOVED => "moved value",
             _ => "value",
         }
@@ -751,6 +761,7 @@ pub fn show(v: &Val) -> String {
             format!("table: {{ {} }}", parts.join(", "))
         }
         TAG_MOVED => "<moved>".into(),
+        TAG_FUNC => "function".into(),
         _ => "<value>".into(),
     }
 }
@@ -1462,6 +1473,54 @@ pub fn report_leaks() -> usize {
 
 
 // ---------------------------------------------------------------------------
+// Chunk-global store (Phase 8: modules / function-body global access)
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// The chunk's globals, indexed by HIR global id. The main chunk's
+    /// MIR slots 0..N alias this storage: the main prologue publishes
+    /// each slot (irrt_gset) and every main-chunk write mirrors here;
+    /// function bodies read/write through irrt_gget/irrt_gset because
+    /// their `Place::Global(i)` has no frame slot.
+    static GLOBALS: RefCell<Vec<Val>> = RefCell::new(Vec::new());
+}
+
+/// Ensure the store has at least `n` slots (all nil). Called by the
+/// generated main before the prologue publishes globals.
+#[no_mangle]
+pub extern "C" fn irrt_galloc(n: usize) {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.len() < n {
+            g.resize(n, Val::nil());
+        }
+    });
+}
+
+/// `out = globals[i]` (borrowed copy: caller clones when keeping).
+#[no_mangle]
+pub extern "C" fn irrt_gget(i: usize, out: *mut Val, site: u32) {
+    let v = GLOBALS.with(|g| g.borrow().get(i).copied().unwrap_or_else(Val::nil));
+    if v.tag == TAG_MOVED {
+        rt_moved_panic(v.payload as u32, site);
+    }
+    unsafe { *out = v };
+}
+
+/// `globals[i] = v` (transfers the ref, releasing the old value).
+#[no_mangle]
+pub extern "C" fn irrt_gset(i: usize, v: *const Val) {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.len() <= i {
+            g.resize(i + 1, Val::nil());
+        }
+        let old = std::mem::replace(&mut g[i], unsafe { *v });
+        val_drop(&old);
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Prologue checks + slot ops for generated code
 // ---------------------------------------------------------------------------
 
@@ -1581,6 +1640,20 @@ fn irr_init_keys() {
     }
 }
 
+/// Release every value in the global store (without resizing it).
+/// Called by `irr_boot` after `irr_main` returns, mirroring the
+/// interpreters dropping their globals table at exit: what is still
+/// reachable ONLY through globals is not a leak.
+pub fn globals_release_all() {
+    GLOBALS.with(|g| {
+        let mut g = g.borrow_mut();
+        for v in g.iter_mut() {
+            let old = std::mem::replace(v, Val::nil());
+            val_drop(&old);
+        }
+    });
+}
+
 /// Program entry used by the generated `main`: enable tracking in
 /// checked builds, intern field keys, run the chunk, report leaks,
 /// exit with the interpreter's exit code.
@@ -1595,6 +1668,9 @@ pub extern "C" fn irr_boot(track: bool) -> i32 {
     // writable ret slot.
     let mut ret: Val = Val::nil();
     unsafe { irr_main(0, std::ptr::null(), &mut ret) };
+    // globals drop with the interpreter's Vm (parity: what they hold
+    // is not a leak, the store's refs release here)
+    globals_release_all();
     let leaks = if track { report_leaks() } else { 0 };
     if leaks > 0 {
         EXIT_PANIC
@@ -1613,6 +1689,12 @@ pub extern "C" fn irrt_val_from_int(i: i64, out: *mut Val) {
 #[no_mangle]
 pub extern "C" fn irrt_val_from_float(f: f64, out: *mut Val) {
     unsafe { *out = Val::float(f) }
+}
+
+/// Pack a function id (Phase 8: `Const::Func` materialization).
+#[no_mangle]
+pub extern "C" fn irrt_val_from_func(f: i64, out: *mut Val) {
+    unsafe { *out = Val::func(f as usize) }
 }
 
 /// Pack a bool.

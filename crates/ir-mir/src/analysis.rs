@@ -32,6 +32,7 @@ pub fn analyze(p: &MirProgram) -> Vec<Diagnostic> {
         check_definite_init(f, &mut out);
         check_partial_moves(f, &mut out);
         check_iterator_invalidation(f, &mut out);
+        check_borrow_conflicts(f, &mut out);
     }
     out
 }
@@ -346,6 +347,207 @@ fn emit_partial(
 }
 
 // ---------------------------------------------------------------------------
+// IR0503 borrow conflicts (Phase 8: NLL-style loans)
+// ---------------------------------------------------------------------------
+
+/// One live loan: the iterator snapshot `snap` borrows `src` from the
+/// DeepCopy until the snapshot's last read (its region). Any Move of
+/// `src`, Drop of `src`, or consume-mode call argument rooted at `src`
+/// INSIDE that region conflicts with the loan.
+struct Loan {
+    /// the snapshot local (the borrow itself)
+    snap: usize,
+    /// the borrowed root local
+    src: usize,
+    /// where the loan was created
+    created: Span,
+    /// (block, stmt) of every read of `snap` — the loan is live from
+    /// `created` up to the LAST of these (NLL: the region is the set
+    /// of points where the borrow is used, not a lexical scope)
+    uses: Vec<(usize, usize)>,
+}
+
+fn check_borrow_conflicts(f: &MirFn, diags: &mut Vec<Diagnostic>) {
+    // 1. collect loans: DeepCopy from a user local into a snapshot
+    //    that is later read (GetIndex/Assign-Copy/Call arg).
+    let mut loans: Vec<Loan> = Vec::new();
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        for (si, s) in blk.stmts.iter().enumerate() {
+            if let Stmt::DeepCopy { place, base, span } = s {
+                let Some(src_p) = base.place() else { continue };
+                let root = src_p.root();
+                if !is_user_local(f, root) {
+                    continue;
+                }
+                let Place::Local(snap) = place else { continue };
+                let uses = collect_reads_of(f, *snap);
+                if uses.is_empty() {
+                    continue; // dead snapshot, no live loan
+                }
+                loans.push(Loan { snap: *snap, src: root, created: *span, uses });
+            }
+        }
+    }
+    if loans.is_empty() {
+        return;
+    }
+
+    // 2. for each loan, find conflicting accesses inside its region.
+    //    Region(point) = the CFG points dominated-by-or-between the
+    //    creation and the last use, i.e. every (block, stmt) that is
+    //    REACHABLE from the creation point AND from which SOME use of
+    //    the snapshot is reachable (the loan is live there).
+    for loan in &loans {
+        let live = live_region(f, loan);
+        for &(bi, si) in &live {
+            let s = &f.blocks[bi].stmts[si];
+            let conflict = conflicting_access(s, loan.src);
+            if let Some((what, wspan)) = conflict {
+                emit_borrow_conflict(f, loan, what, wspan, diags);
+            }
+        }
+    }
+}
+
+/// Every (block, stmt) that reads the local `l`.
+fn collect_reads_of(f: &MirFn, l: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        for (si, s) in blk.stmts.iter().enumerate() {
+            if s.reads().iter().any(|p| p.root_is_local_to(l)) {
+                out.push((bi, si));
+            }
+        }
+    }
+    out
+}
+
+/// Points where the loan is live: reachable from the creation point
+/// AND a use is reachable from them (creation point itself included;
+/// uses included). Approximated at block granularity for reachability
+/// with per-statement precision inside blocks.
+fn live_region(f: &MirFn, loan: &Loan) -> Vec<(usize, usize)> {
+    // blocks reachable from the creation block (forward)
+    let creation_blk = creation_block_of(f, loan);
+    let mut fwd = BTreeSet::new();
+    let mut stack = vec![creation_blk];
+    while let Some(b) = stack.pop() {
+        if !fwd.insert(b) {
+            continue;
+        }
+        for s in f.succs(b) {
+            stack.push(s);
+        }
+    }
+    // blocks from which any use block is reachable (backward from uses)
+    let use_blks: BTreeSet<usize> = loan.uses.iter().map(|(b, _)| *b).collect();
+    let mut bwd = BTreeSet::new();
+    let mut stack: Vec<usize> = use_blks.iter().copied().collect();
+    while let Some(b) = stack.pop() {
+        if !bwd.insert(b) {
+            continue;
+        }
+        for p in f.preds(b) {
+            stack.push(p);
+        }
+    }
+    // live blocks = fwd ∩ bwd. Within the creation block only
+    // statements from the creation onward count; within the "exit"
+    // blocks (in fwd but whose ONLY path to a use goes through the
+    // creation block again — i.e. blocks AFTER the loop) nothing is
+    // live. The intersection already handles that: a block after the
+    // loop cannot reach a use block except by looping back, and
+    // looping back goes through the header, which IS a use block —
+    // so exit blocks that reach the header stay in bwd only if the
+    // header is reachable from them, which is exactly a back-edge
+    // (i.e. they are IN the loop, not after it). For straight-line
+    // code after the loop, no use is reachable, so they drop out.
+    // Per-statement refinement: skip statements in the creation
+    // block that precede the loan's creation.
+    let creation_stmt = creation_stmt_of(f, loan);
+    let mut out = Vec::new();
+    for &b in fwd.intersection(&bwd) {
+        for si in 0..f.blocks[b].stmts.len() {
+            let after_creation = b > creation_blk || (b == creation_blk && si >= creation_stmt);
+            if after_creation {
+                out.push((b, si));
+            }
+        }
+    }
+    out
+}
+
+fn creation_block_of(f: &MirFn, loan: &Loan) -> usize {
+    for (bi, blk) in f.blocks.iter().enumerate() {
+        if blk.stmts.iter().any(|s| {
+            matches!(s, Stmt::DeepCopy { place, .. }
+                if matches!(place, Place::Local(l) if *l == loan.snap))
+        }) {
+            return bi;
+        }
+    }
+    0
+}
+
+fn creation_stmt_of(f: &MirFn, loan: &Loan) -> usize {
+    for blk in &f.blocks {
+        for (si, s) in blk.stmts.iter().enumerate() {
+            if matches!(s, Stmt::DeepCopy { place, .. }
+                if matches!(place, Place::Local(l) if *l == loan.snap))
+            {
+                return si;
+            }
+        }
+    }
+    0
+}
+
+/// Does this statement take `src` away (move/drop/consume) while the
+/// loan is live? Returns (what-happened, span).
+fn conflicting_access(s: &Stmt, src: usize) -> Option<(&'static str, Span)> {
+    match s {
+        // moving the source (call args, assignment RHS, return)
+        Stmt::Assign { value: crate::Operand::Move(p), span, .. }
+            if p.root_is_local_to(src) =>
+        {
+            Some(("moved", *span))
+        }
+        // NOTE: Drop inside the region is already IR0502's case
+        // (writes/drops to the iterated root); IR0503 covers the
+        // MOVE/consume family only, so a Drop here is left to IR0502
+        // to avoid double-reporting.
+        //
+        // consume-mode call arguments: the lowering emits Move for
+        // consuming params, so the Assign arm already catches them;
+        // whole-value reads (Copy) do NOT conflict (shared borrows).
+        _ => None,
+    }
+}
+
+fn emit_borrow_conflict(
+    f: &MirFn,
+    loan: &Loan,
+    what: &str,
+    wspan: Span,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let name = f
+        .local_names
+        .get(loan.src)
+        .cloned()
+        .unwrap_or_else(|| format!("_{0}", loan.src));
+    let d = Diagnostic::error(
+        code::BORROW_CONFLICT,
+        format!("`{name}` is {what} while the loop is still reading it"),
+        wspan,
+    )
+    .label(format!("`{name}` is {what} here, inside the iteration"))
+    .secondary(loan.created, format!("the iteration borrows `{name}` from here"))
+    .help(format!("finish the loop first, or iterate over a copy: `for i, v in ipairs(copy({name})) do`"));
+    diags.push(d);
+}
+
+// ---------------------------------------------------------------------------
 // IR0502 iterator invalidation
 // ---------------------------------------------------------------------------
 
@@ -477,4 +679,45 @@ fn loop_member_blocks(f: &MirFn, headers: &BTreeSet<usize>) -> BTreeSet<usize> {
         }
     }
     members
+}
+
+#[cfg(test)]
+mod borrow_tests {
+    use super::*;
+    use crate::lower::lower_program;
+    use ir_hir::analyze;
+    use ir_lexer::tokenize;
+    use ir_parser::parse;
+    use ir_span::SourceMap;
+
+    fn mir_of(src: &str) -> (crate::MirProgram, ir_hir::Analysis, SourceMap) {
+        let mut sm = SourceMap::new();
+        let f = sm.load("t.ir", src.to_string());
+        let (toks, _) = tokenize(f, src);
+        let (chunk, _) = parse(toks);
+        let an = analyze(&chunk, f);
+        let mir = lower_program(&an);
+        (mir, an, sm)
+    }
+
+    #[test]
+    fn move_during_iteration_is_ir0503() {
+        let src = "local xs = { 1, 2, 3 }\nlocal sink\nfor k, v in ipairs(xs) do\n    sink = xs\n    print(v)\nend\n";
+        let (mir, _, _) = mir_of(src);
+        let diags = super::analyze(&mir);
+        let codes: Vec<&str> = diags.iter().map(|d| d.code).collect();
+        assert!(
+            codes.contains(&"IR0503"),
+            "expected IR0503 borrow conflict, got: {codes:?} ({diags:?})"
+        );
+    }
+
+    #[test]
+    fn copy_after_loop_is_fine() {
+        let src = "local xs = { 1, 2, 3 }\nfor k, v in ipairs(xs) do\n    print(v)\nend\nlocal b = xs\nprint(#b)\n";
+        let (mir, _, _) = mir_of(src);
+        let diags = super::analyze(&mir);
+        let bad: Vec<_> = diags.iter().filter(|d| d.code == "IR0503").collect();
+        assert!(bad.is_empty(), "false positive IR0503: {bad:?}");
+    }
 }

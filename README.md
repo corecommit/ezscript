@@ -81,6 +81,10 @@ cargo run -q -- ir explain IR0382
 cargo run -q -- ir run examples/panics.ir    # rustc-style panic, exit 101
 cargo run -q -- ir run examples/hello.ir --emit=mir   # lowered MIR dump
 cargo run -q -- ir run examples/sieve.ir --backend=mir  # execute on the MIR tier
+cargo run -q -- ir build examples/sieve.ir -o sieve && ./sieve   # native code (Cranelift)
+cargo run -q -- ir fmt examples/ownership.ir     # format in place
+cargo run -q -- ir repl                          # interactive REPL
+./scripts/bench.sh                               # 3-tier benchmarks + output check
 ```
 
 ## Design docs

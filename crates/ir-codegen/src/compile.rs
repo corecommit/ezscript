@@ -165,6 +165,7 @@ enum Rt {
     // packing
     ValFromInt,
     ValFromFloat,
+    ValFromFunc,
     ValInt,
     ValFloat,
     ValBool,
@@ -181,6 +182,8 @@ enum Rt {
     ArrayNew, RecordNew, DeepCopy,
     Print, ToString, ToNumber, TypeOf, Ipairs,
     StdCall,
+    // chunk-global store (Phase 8)
+    GAlloc, GGet, GSet,
 }
 
 impl Rt {
@@ -198,6 +201,7 @@ impl Rt {
             Rt::DropSlot => "irrt_drop",
             Rt::ValFromInt => "irrt_val_from_int",
             Rt::ValFromFloat => "irrt_val_from_float",
+            Rt::ValFromFunc => "irrt_val_from_func",
             Rt::ValInt => "irrt_val_int",
             Rt::ValFloat => "irrt_val_float",
             Rt::ValBool => "irrt_val_bool",
@@ -241,6 +245,9 @@ impl Rt {
             Rt::TypeOf => "irrt_typeof",
             Rt::Ipairs => "irrt_ipairs",
             Rt::StdCall => "irrt_std",
+            Rt::GAlloc => "irrt_galloc",
+            Rt::GGet => "irrt_gget",
+            Rt::GSet => "irrt_gset",
         }
     }
 
@@ -264,6 +271,7 @@ impl Rt {
             Rt::DropSlot => v(vec![ptr, ptr, I32], vec![]),
             Rt::ValFromInt => v(vec![I64, ptr], vec![]),
             Rt::ValFromFloat => v(vec![F64, ptr], vec![]),
+            Rt::ValFromFunc => v(vec![I64, ptr], vec![]),
             Rt::ValInt => v(vec![ptr], vec![I64]),
             Rt::ValFloat => v(vec![ptr], vec![F64]),
             Rt::ValBool => v(vec![ptr], vec![I8]),
@@ -301,6 +309,10 @@ impl Rt {
             Rt::ToString | Rt::ToNumber | Rt::TypeOf => v(vec![ptr, ptr], vec![]),
             Rt::Ipairs => v(vec![ptr, ptr, I32], vec![]),
             Rt::StdCall => v(vec![I32, ptr, I64, ptr, I32], vec![]),
+            // globals store: galloc(n); gget(i, out, site); gset(i, v)
+            Rt::GAlloc => v(vec![I64], vec![]),
+            Rt::GGet => v(vec![I64, ptr, I32], vec![]),
+            Rt::GSet => v(vec![I64, ptr], vec![]),
         }
     }
 }
@@ -330,6 +342,12 @@ struct FnCtx<'a, M: Module> {
     str_defs: Vec<(DataId, Vec<u8>)>,
     /// Return-value slot for the exit block.
     ret_slot: Option<StackSlot>,
+    /// True when compiling the main chunk: Assign writes to slots
+    /// 0..n_globals must mirror into the runtime global store (they
+    /// alias; function bodies see the store through Place::Global).
+    is_main: bool,
+    /// Number of chunk globals (valid when is_main).
+    n_globals: usize,
 }
 
 /// A local slot's Val address (Boxed kind only).
@@ -458,6 +476,24 @@ impl<'a, M: Module> FnCtx<'a, M> {
                     dst
                 }
             },
+            Place::Global(i) => {
+                // function-body access to a chunk global: the value
+                // lives in the runtime store (main's slots alias it;
+                // function bodies have no slot for it)
+                let dst = scratch_addr(self, b, key);
+                let iv = b.ins().iconst(types::I64, *i as i64);
+                let site = self
+                    .mir
+                    .local_spans
+                    .get(*i)
+                    .copied()
+                    .unwrap_or_else(Span::dummy);
+                let site = self.sites.intern(site);
+                let site_v = i32imm(b, site);
+                let f = self.rt_ref(b, Rt::GGet);
+                b.ins().call(f, &[iv, dst, site_v]);
+                dst
+            }
             Place::Field { base, field, span } => {
                 let baddr = self.place_ptr(b, base, key);
                 let out = scratch_addr(self, b, key + 1);
@@ -511,6 +547,11 @@ impl<'a, M: Module> FnCtx<'a, M> {
                         let f = self.rt_ref(b, Rt::StrConst);
                         b.ins().call(f, &[base, len, dst]);
                     }
+                    Const::Func(fid) => {
+                        let w = b.ins().iconst(types::I64, *fid as i64);
+                        let f = self.rt_ref(b, Rt::ValFromFunc);
+                        b.ins().call(f, &[w, dst]);
+                    }
                 }
                 dst
             }
@@ -557,6 +598,13 @@ impl<'a, M: Module> FnCtx<'a, M> {
     /// statement. The ref (if any) transfers to the destination.
     fn write_place(&mut self, b: &mut FunctionBuilder, p: &Place, src: Value) {
         match p {
+            Place::Global(i) => {
+                // release the old store value and store the new one
+                // (irrt_gset takes ownership of src's ref)
+                let iv = b.ins().iconst(types::I64, *i as i64);
+                let f = self.rt_ref(b, Rt::GSet);
+                b.ins().call(f, &[iv, src]);
+            }
             Place::Local(l) => match self.kind(*l) {
                 SlotKind::Int => {
                     let f = self.rt_ref(b, Rt::ValInt);
@@ -659,8 +707,40 @@ fn hash_str(s: &str) -> u64 {
 fn emit_stmt<M: Module>(ctx: &mut FnCtx<'_, M>, b: &mut FunctionBuilder, s: &Stmt) {
     match s {
         Stmt::Assign { place, value, .. } => {
+            // main-chunk global slots alias the runtime store: the
+            // value must live in BOTH (the slot keeps the ref for
+            // later main-chunk reads; the store gets its own ref for
+            // function-body reads). operand_ptr yields an owned ref,
+            // so clone one for the store.
+            let mirror_global = if ctx.is_main {
+                match place {
+                    Place::Local(l) if *l < ctx.n_globals => Some(*l),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let v = ctx.operand_ptr(b, value, 100);
+            if let Some(g) = mirror_global {
+                let cloned = scratch_addr(ctx, b, 120);
+                let f = ctx.rt_ref(b, Rt::Clone);
+                b.ins().call(f, &[v, cloned]);
+                let iv = b.ins().iconst(types::I64, g as i64);
+                let fs = ctx.rt_ref(b, Rt::GSet);
+                b.ins().call(fs, &[iv, cloned]);
+            }
             ctx.write_place(b, place, v);
+        }
+        Stmt::BindGlobal { idx, .. } => {
+            // main prologue: publish slot idx into the store (clone:
+            // the slot keeps its own ref for later main-chunk reads)
+            let src = ctx.slot_addr(b, *idx);
+            let cloned = scratch_addr(ctx, b, 121);
+            let f = ctx.rt_ref(b, Rt::Clone);
+            b.ins().call(f, &[src, cloned]);
+            let iv = b.ins().iconst(types::I64, *idx as i64);
+            let fs = ctx.rt_ref(b, Rt::GSet);
+            b.ins().call(fs, &[iv, cloned]);
         }
         Stmt::GetField { place, base, field, span } => {
             let baddr = ctx.place_ptr(b, base, 100);
@@ -961,6 +1041,17 @@ fn emit_stmt<M: Module>(ctx: &mut FnCtx<'_, M>, b: &mut FunctionBuilder, s: &Stm
                     let sf = ctx.rt_ref(b, Rt::SetIndex);
                     b.ins().call(sf, &[baddr, iaddr, moved, site_v]);
                 }
+                Place::Global(i) => {
+                    // drop a global: write the moved marker into the
+                    // store (the old value's ref releases inside gset)
+                    let moved = scratch_addr(ctx, b, 100);
+                    let site_v = i32imm(b, site);
+                    let f = ctx.rt_ref(b, Rt::ValMoved);
+                    b.ins().call(f, &[site_v, moved]);
+                    let iv = b.ins().iconst(types::I64, *i as i64);
+                    let gs = ctx.rt_ref(b, Rt::GSet);
+                    b.ins().call(gs, &[iv, moved]);
+                }
             }
         }
         Stmt::Call { place, callee, args, span } => {
@@ -1217,7 +1308,7 @@ fn emit_call<M: Module>(
 ///
 /// Panics inside the body call `ir-rt` helpers that print and
 /// `exit(101)`, so "unwind" paths never return to this function.
-fn compile_fn<M: Module>(module: &mut M, mir: &MirFn, user_fns: &[FuncId], sites: &mut Sites, idx: usize, is_main: bool) {
+fn compile_fn<M: Module>(module: &mut M, mir: &MirFn, user_fns: &[FuncId], sites: &mut Sites, idx: usize, is_main: bool, n_globals: usize) {
     let ptr = module.isa().pointer_type();
     let conv = module.isa().default_call_conv();
 
@@ -1261,6 +1352,8 @@ fn compile_fn<M: Module>(module: &mut M, mir: &MirFn, user_fns: &[FuncId], sites
         str_ids: std::collections::HashMap::new(),
         str_defs: Vec::new(),
         ret_slot: None,
+        is_main,
+        n_globals: if is_main { n_globals } else { 0 },
     };
 
     let mut fbc = FunctionBuilderContext::new();
@@ -1406,6 +1499,14 @@ fn compile_fn<M: Module>(module: &mut M, mir: &MirFn, user_fns: &[FuncId], sites
                     ctx.store_raw(&mut b, pl, w);
                 }
             }
+        }
+
+        // main chunk: size the runtime global store before the body's
+        // BindGlobal prologue publishes the slot values (Phase 8)
+        if is_main && n_globals > 0 {
+            let f = ctx.rt_ref(&mut b, Rt::GAlloc);
+            let n = b.ins().iconst(types::I64, n_globals as i64);
+            b.ins().call(f, &[n]);
         }
 
         // seal the prologue: jump into the first body block
@@ -1557,11 +1658,60 @@ pub fn compile_program<M: Module>(
     // 2. compile each function (main chunk last, index = funcs.len()-1
     //    is the chunk since lower_program appends it)
     let main_idx = mir.main;
+    let n_globals = mir.n_globals;
     for (i, f) in mir.funcs.iter().enumerate() {
         let is_main = i == main_idx;
-        let _ = is_main;
-        let is_main = i == main_idx;
-        compile_fn(module, f, &user_fns, &mut sites, i, is_main);
+        compile_fn(module, f, &user_fns, &mut sites, i, is_main, n_globals);
+    }
+
+    // 2b. the dispatch trampoline for runtime higher-order calls
+    // (table.map/filter call user functions by fid; Phase 8). An
+    // if-chain over the user fns — main is not callable as a value.
+    {
+        let d_sig = Signature {
+            params: vec![
+                AbiParam::new(types::I64),
+                AbiParam::new(types::I32),
+                AbiParam::new(ptr),
+                AbiParam::new(ptr),
+            ],
+            returns: vec![],
+            call_conv: conv,
+        };
+        let disp_id = module
+            .declare_function("irr_dispatch", Linkage::Export, &d_sig)
+            .expect("declare irr_dispatch");
+        let n_user = mir.funcs.len().saturating_sub(1);
+        let mut fbc = FunctionBuilderContext::new();
+        let mut func = Function::with_name_signature(UserFuncName::user(2, 0), d_sig);
+        {
+            let mut b = FunctionBuilder::new(&mut func, &mut fbc);
+            let entry = b.create_block();
+            b.switch_to_block(entry);
+            b.append_block_params_for_function_params(entry);
+            let args = b.block_params(entry).to_vec();
+            let (fid, argc, argv, ret) = (args[0], args[1], args[2], args[3]);
+            for i in 0..n_user {
+                let this = b.create_block();
+                let next = b.create_block();
+                let imm = b.ins().iconst(types::I64, i as i64);
+                let eq = b.ins().icmp(IntCC::Equal, fid, imm);
+                b.ins().brif(eq, this, &[], next, &[]);
+                b.switch_to_block(this);
+                let fref = module.declare_func_in_func(user_fns[i], b.func);
+                b.ins().call(fref, &[argc, argv, ret]);
+                b.ins().return_(&[]);
+                b.switch_to_block(next);
+            }
+            // unknown fid: return without touching ret
+            b.ins().return_(&[]);
+            b.seal_all_blocks();
+            b.finalize();
+        }
+        let mut cctx = codegen::Context::for_function(func);
+        let mut cp = <cranelift::codegen::control::ControlPlane as Default>::default();
+        cctx.compile(&*module.isa(), &mut cp).expect("compile dispatch");
+        module.define_function(disp_id, &mut cctx).expect("define dispatch");
     }
 
     // 3. generated main(): exit code = irr_boot(track)

@@ -71,6 +71,9 @@ pub enum Value {
     Str(Rc<String>),
     Array(Rc<RefCell<Vec<Value>>>),
     Record(Rc<RefCell<BTreeMap<String, Value>>>),
+    /// A function value (Phase 8): function-typed globals/locals/
+    /// record fields print as `function` and call by fid.
+    Func(usize),
     /// A local slot that was moved out of.
     Moved(Span),
 }
@@ -85,6 +88,7 @@ impl Value {
             Value::Str(_) => "string",
             Value::Array(_) => "array",
             Value::Record(_) => "record",
+            Value::Func(_) => "function",
             Value::Moved(_) => "moved value",
         }
     }
@@ -144,6 +148,7 @@ fn show(v: &Value) -> String {
                 .collect();
             format!("table: {{ {} }}", items.join(", "))
         }
+        Value::Func(_) => "function".into(),
         Value::Moved(_) => "<moved>".into(),
     }
 }
@@ -163,9 +168,13 @@ pub struct MirVm<'a> {
     prog: &'a MirProgram,
     an: &'a Analysis,
     print: RefCell<&'a mut dyn FnMut(&str)>,
-    /// Globals of the chunk (the main "function" runs in frame 0,
-    /// but globals stay addressable across calls like the HIR
-    /// resolver sees them — the chunk's slots ARE the globals).
+    /// The chunk-global store (Phase 8). Function bodies address
+    /// globals as `Place::Global(i)`; the main chunk's frame slots
+    /// 0..n_globals ARE the same storage — `BindGlobal` publishes
+    /// them at entry and every main-chunk write to a global slot is
+    /// mirrored here (see `sync_global`), so both views stay
+    /// consistent no matter which piece of code touched the value.
+    globals: RefCell<Vec<Value>>,
     alloc_sites: RefCell<BTreeMap<usize, AllocSite>>,
     steps: Cell<u64>,
     max_steps: u64,
@@ -182,6 +191,7 @@ impl<'a> MirVm<'a> {
             prog,
             an,
             print: RefCell::new(print),
+            globals: RefCell::new(vec![Value::Nil; prog.n_globals]),
             alloc_sites: RefCell::new(BTreeMap::new()),
             steps: Cell::new(0),
             max_steps: MAX_STEPS,
@@ -363,6 +373,7 @@ impl<'a> MirVm<'a> {
                 Const::Int(i) => Value::Int(*i),
                 Const::Float(x) => Value::Float(*x),
                 Const::Str(s) => Value::Str(Rc::new(s.clone())),
+                Const::Func(f) => Value::Func(*f),
             }),
             Operand::Copy(p) => self.read_place(p, f, fn_),
             Operand::Move(p) => {
@@ -379,8 +390,8 @@ impl<'a> MirVm<'a> {
         }
     }
 
-    /// Read a place (local, field, or index). OOB read yields nil;
-    /// `xs[0]` read panics; moved cells panic.
+    /// Read a place (local, global, field, or index). OOB read yields
+    /// nil; `xs[0]` read panics; moved cells panic.
     fn read_place(&self, p: &Place, f: &mut Frame, fn_: &MirFn) -> Result<Value, Diagnostic> {
         match p {
             Place::Local(l) => {
@@ -397,6 +408,13 @@ impl<'a> MirVm<'a> {
                         return Err(self.moved_panic(sp, use_at));
                     }
                     return Err(self.moved_panic(sp, use_at));
+                }
+                Ok(v)
+            }
+            Place::Global(i) => {
+                let v = self.globals.borrow().get(*i).cloned().unwrap_or(Value::Nil);
+                if let Value::Moved(sp) = v {
+                    return Err(self.moved_panic(sp, Span::dummy()));
                 }
                 Ok(v)
             }
@@ -482,6 +500,14 @@ impl<'a> MirVm<'a> {
                     f.slots.resize(*l + 1, Value::Nil);
                 }
                 f.slots[*l] = v;
+                Ok(())
+            }
+            Place::Global(i) => {
+                let mut g = self.globals.borrow_mut();
+                if *i >= g.len() {
+                    g.resize(*i + 1, Value::Nil);
+                }
+                g[*i] = v;
                 Ok(())
             }
             Place::Field { base, field, span } => {
@@ -841,7 +867,34 @@ impl<'a> MirVm<'a> {
         match s {
             Stmt::Assign { place, value, .. } => {
                 let v = self.eval_operand(value, f, fn_)?;
+                // main-chunk global slots alias the store: a write to
+                // Local(i) in main IS a write to globals[i] (mirror
+                // before write_place takes the value)
+                let mirror = if std::ptr::eq(fn_, &self.prog.funcs[self.prog.main]) {
+                    match place {
+                        Place::Local(l) if *l < self.prog.n_globals => Some((*l, v.clone())),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 self.write_place(place, v, f, fn_)?;
+                if let Some((l, v2)) = mirror {
+                    let mut g = self.globals.borrow_mut();
+                    if g.len() <= l {
+                        g.resize(l + 1, Value::Nil);
+                    }
+                    g[l] = v2;
+                }
+            }
+            Stmt::BindGlobal { idx, .. } => {
+                // main prologue: publish slot idx into the store
+                let v = f.slots.get(*idx).cloned().unwrap_or(Value::Nil);
+                let mut g = self.globals.borrow_mut();
+                if g.len() <= *idx {
+                    g.resize(*idx + 1, Value::Nil);
+                }
+                g[*idx] = v;
             }
             Stmt::GetField { place, base, field, span } => {
                 let b = self.read_place(base, f, fn_)?;
@@ -995,6 +1048,12 @@ impl<'a> MirVm<'a> {
                         f.slots[*l] = Value::Moved(*span);
                         let _ = name;
                     }
+                    Place::Global(i) => {
+                        let mut g = self.globals.borrow_mut();
+                        if let Some(slot) = g.get_mut(*i) {
+                            *slot = Value::Moved(*span);
+                        }
+                    }
                     Place::Field { base, field, .. } => {
                         let b = self.read_place(base, f, fn_)?;
                         if let Value::Record(r) = b {
@@ -1054,6 +1113,47 @@ impl<'a> MirVm<'a> {
     }
 
     fn call_std(&self, f: ir_hir::StdFn, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+        // table.map/filter are higher-order: call back into Iridium
+        // functions (Phase 8) — same element-at-a-time semantics as
+        // the tree-walker's call_hof.
+        if matches!(f, ir_hir::StdFn::TableMap | ir_hir::StdFn::TableFilter) {
+            let name = f.full_name();
+            let arr = match argv.first() {
+                Some(Value::Array(a)) => a.clone(),
+                _ => {
+                    return Err(Diagnostic::error(
+                        ir_diag::code::BAD_OPERATION,
+                        format!("{name}: the first argument must be an array"),
+                        span,
+                    ))
+                }
+            };
+            let fid = match argv.get(1) {
+                Some(Value::Func(fid)) => *fid,
+                _ => {
+                    return Err(Diagnostic::error(
+                        ir_diag::code::BAD_OPERATION,
+                        format!("{name}: the second argument must be a function"),
+                        span,
+                    ))
+                }
+            };
+            let items = arr.borrow().clone();
+            let mut out: Vec<Value> = Vec::new();
+            for v in items {
+                let keep = v.clone();
+                let r = self.exec_fn(fid, vec![v], span)?;
+                match f {
+                    ir_hir::StdFn::TableFilter => {
+                        if r.truthy() {
+                            out.push(keep);
+                        }
+                    }
+                    _ => out.push(r),
+                }
+            }
+            return Ok(Value::Array(Rc::new(RefCell::new(out))));
+        }
         stdexec::call_std(&MirHost, f, &argv).map_err(|msg| {
             Diagnostic::error(
                 ir_diag::code::BAD_OPERATION,
@@ -1106,6 +1206,7 @@ impl<'a> MirVm<'a> {
                     Value::Str(_) => "string",
                     Value::Array(_) => "array",
                     Value::Record(_) => "record",
+                    Value::Func(_) => "function",
                     Value::Moved(_) => "moved",
                 };
                 Ok(Value::Str(Rc::new(t.to_string())))

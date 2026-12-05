@@ -42,6 +42,10 @@ pub type BlockId = usize;
 pub enum Place {
     /// A local slot.
     Local(LocalId),
+    /// A chunk global slot. Only produced when lowering FUNCTION
+    /// bodies (the main chunk's slots 0..N ARE the globals, so it
+    /// keeps bare `Local` places — no indirection cost there).
+    Global(LocalId),
     /// `base.field`
     Field { base: Box<Place>, field: String, span: Span },
     /// `base[index]`
@@ -53,10 +57,14 @@ impl Place {
         Place::Local(id)
     }
 
+    pub fn global(id: LocalId) -> Place {
+        Place::Global(id)
+    }
+
     /// The root local of this place.
     pub fn root(&self) -> LocalId {
         match self {
-            Place::Local(l) => *l,
+            Place::Local(l) | Place::Global(l) => *l,
             Place::Field { base, .. } | Place::Index { base, .. } => base.root(),
         }
     }
@@ -68,13 +76,13 @@ impl Place {
 
     /// True when this place has no projections (bare local).
     pub fn root_is_local(&self) -> bool {
-        matches!(self, Place::Local(_))
+        matches!(self, Place::Local(_) | Place::Global(_))
     }
 
     /// Source span of the projection (field name or index expression).
     pub fn span(&self) -> Option<Span> {
         match self {
-            Place::Local(_) => None,
+            Place::Local(_) | Place::Global(_) => None,
             Place::Field { span, .. } | Place::Index { span, .. } => Some(*span),
         }
     }
@@ -83,6 +91,11 @@ impl Place {
     pub fn show(&self, names: &[String]) -> String {
         match self {
             Place::Local(l) => names.get(*l).cloned().unwrap_or_else(|| format!("_{l}")),
+            Place::Global(l) => names
+                .get(*l)
+                .cloned()
+                .unwrap_or_else(|| format!("_{l}"))
+                .to_string(),
             Place::Field { base, field, .. } => format!("{}.{}", base.show(names), field),
             Place::Index { base, index, .. } => {
                 format!("{}[{}]", base.show(names), index.show(names))
@@ -99,6 +112,11 @@ pub enum Const {
     Int(i64),
     Float(f64),
     Str(String),
+    /// A function value (`Ty::Func(fid)` materialized): printing
+    /// shows `function`, calling dispatches by fid. Phase 8: makes
+    /// module exports of functions (`{ greet = mod0_greet }`) real
+    /// values instead of nil.
+    Func(usize),
 }
 
 impl Const {
@@ -109,6 +127,7 @@ impl Const {
             Const::Int(i) => i.to_string(),
             Const::Float(f) => format!("{f:?}"),
             Const::Str(s) => format!("{s:?}"),
+            Const::Func(f) => format!("<fn {f}>"),
         }
     }
 }
@@ -181,6 +200,13 @@ pub enum Stmt {
     Len { place: Place, operand: Operand, span: Span },
     /// Drop elaboration: release the value in `place` now.
     Drop(Place, Span),
+    /// Main-chunk prologue: `globals[idx] = <slot idx>` — publishes
+    /// the chunk's slot values into the runtime global store so
+    /// function bodies (`Place::Global`) observe writes and reads
+    /// (Phase 8; the store is the single source of truth for globals
+    /// after the prologue runs). Lowered as the FIRST statements of
+    /// the main chunk, one per global.
+    BindGlobal { idx: LocalId, span: Span },
     /// Call: `place = callee(args...)`.
     Call { place: Place, callee: Callee, args: Vec<Operand>, span: Span },
     /// Statement is only meaningful to the analyses: asserts a place
@@ -208,6 +234,7 @@ impl Stmt {
             Stmt::SetField { .. }
             | Stmt::SetIndex { .. }
             | Stmt::Drop(..)
+            | Stmt::BindGlobal { .. }
             | Stmt::Use(..) => None,
         }
     }
@@ -247,6 +274,7 @@ impl Stmt {
             Stmt::Array { items, .. } => items.iter().for_each(|o| ops(&mut out, o)),
             Stmt::Record { fields, .. } => fields.iter().for_each(|(_, o)| ops(&mut out, o)),
             Stmt::Drop(p, _) => out.push(p),
+            Stmt::BindGlobal { .. } => {}
             Stmt::Call { args, .. } => args.iter().for_each(|o| ops(&mut out, o)),
         }
         out
@@ -270,6 +298,7 @@ impl Stmt {
             | Stmt::Call { span, .. }
             | Stmt::Use(_, span) => *span,
             Stmt::Drop(_, span) => *span,
+            Stmt::BindGlobal { span, .. } => *span,
         }
     }
 
@@ -347,6 +376,9 @@ impl Stmt {
                 format!("{} = len({})", place.show(names), operand.show(names))
             }
             Stmt::Drop(p, _) => format!("drop({})", p.show(names)),
+            Stmt::BindGlobal { idx, .. } => {
+                format!("bind_global[{idx}] = {}", Place::local(*idx).show(names))
+            }
             Stmt::Call { place, callee, args, .. } => {
                 let c = match callee {
                     Callee::Func(f) => format!("fn{f}"),

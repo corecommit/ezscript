@@ -199,3 +199,19 @@ fn native_matches_interpreter_examples() {
     }
     eprintln!("examples native-diff: {checked} checked, {} skipped", skipped.len());
 }
+
+#[test]
+fn native_matches_interpreter_modules() {
+    // Phase 8: modules go through the global store on the MIR/native
+    // paths (`Place::Global`) — this is the regression net for the
+    // slot-aliasing bug fixed in Phase 8 (exported globals read the
+    // wrong slot in function bodies).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ui/modules");
+    let mut checked = 0;
+    for src in collect(&root) {
+        check_case(&src);
+        checked += 1;
+    }
+    assert!(checked > 0, "no module UI cases found");
+    eprintln!("modules native-diff: {checked} checked");
+}

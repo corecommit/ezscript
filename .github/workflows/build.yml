@@ -285,6 +285,27 @@ jobs:
           (repo_dir / "iridium.files.tar.gz").write_bytes(files_buf.getvalue())
           (repo_dir / "iridium.files").write_bytes(files_buf.getvalue())
           PYEOF
+
+      - name: Generate pacman repo index.html
+        run: |
+          cat > arch-repo/index.html <<'EOF'
+          <!doctype html>
+          <html>
+          <head><meta charset="utf-8"><title>Iridium pacman repository</title></head>
+          <body style="font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem">
+            <h1>Iridium pacman repository</h1>
+            <p>Add this to <code>/etc/pacman.conf</code> (at the end):</p>
+            <pre style="background:#f4f4f5;padding:1rem;border-radius:6px">[iridium]
+          SigLevel = Optional TrustAll
+          Server = https://corecommit.github.io/iridium/x86_64</pre>
+            <p>Then install, and update with the rest of the system:</p>
+            <pre style="background:#f4f4f5;padding:1rem;border-radius:6px">sudo pacman -Sy iridium
+          sudo pacman -Syu</pre>
+            <p><a href="https://github.com/corecommit/iridium">Source on GitHub</a></p>
+          </body>
+          </html>
+          EOF
+          
       - name: Deploy pacman repo to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:

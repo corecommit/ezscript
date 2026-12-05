@@ -39,10 +39,66 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
 
+  version:
+    name: create tag
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.bump.outputs.should_release }}
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute and push tag
+        id: bump
+        shell: bash
+        run: |
+          MSG=$(git log -1 --pretty=%B)
+          if echo "$MSG" | grep -qiF '[skip release]'; then
+            echo "Skipping tag and release ([skip release] found in commit message)."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LATEST_TAG=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+          if [ -z "$LATEST_TAG" ]; then
+            NEXT_VER="1.0.0"
+          else
+            VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+            if [ "$MAJOR" -lt 1 ]; then
+              NEXT_VER="1.0.0"
+            elif echo "$MSG" | grep -qiE '(^|[[:space:]])(new|feat|added):'; then
+              MINOR=$((MINOR + 1))
+              NEXT_VER="${MAJOR}.${MINOR}.0"
+            else
+              PATCH=$((PATCH + 1))
+              NEXT_VER="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+          fi
+
+          NEXT_TAG="v${NEXT_VER}"
+          echo "Creating and pushing tag ${NEXT_TAG}"
+          git tag "$NEXT_TAG"
+          git push origin "$NEXT_TAG"
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+
   release:
     name: release (${{ matrix.os }})
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, version]
+    if: >-
+      always() &&
+      needs.test.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (needs.version.result == 'success' && needs.version.outputs.should_release == 'true'))
     permissions:
       contents: write
     runs-on: ${{ matrix.os }}
@@ -89,7 +145,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: bash
         run: |
-          export IRIDIUM_PKGVER="${GITHUB_REF_NAME#v}"
+          export IRIDIUM_PKGVER="${{ needs.version.outputs.version || '' }}"
+          if [ -z "$IRIDIUM_PKGVER" ]; then
+            IRIDIUM_PKGVER="${GITHUB_REF_NAME#v}"
+          fi
           python packaging/windows/build-setup.py --out dist --skip-build
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -101,6 +160,7 @@ jobs:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag || github.ref_name }}
           files: |
             ${{ matrix.archive }}.zip
             dist/*.exe
@@ -108,8 +168,12 @@ jobs:
 
   release-arch:
     name: release (arch linux)
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, version]
+    if: >-
+      always() &&
+      needs.test.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (needs.version.result == 'success' && needs.version.outputs.should_release == 'true'))
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -124,7 +188,11 @@ jobs:
       - name: Build and test Arch package
         run: |
           export PATH="$RUNNER_TEMP/pkgvenv/bin:$PATH"
-          IRIDIUM_PKGVER="${GITHUB_REF_NAME#v}" python packaging/arch/build-package.py --out dist --skip-tests
+          PKGVER="${{ needs.version.outputs.version || '' }}"
+          if [ -z "$PKGVER" ]; then
+            PKGVER="${GITHUB_REF_NAME#v}"
+          fi
+          IRIDIUM_PKGVER="$PKGVER" python packaging/arch/build-package.py --out dist --skip-tests
           bash packaging/arch/test-package.sh dist/*.pkg.tar.zst
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -134,5 +202,6 @@ jobs:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag || github.ref_name }}
           files: dist/*.pkg.tar.zst
           overwrite_files: true

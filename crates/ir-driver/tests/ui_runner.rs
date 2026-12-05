@@ -26,18 +26,9 @@ fn repo_root() -> PathBuf {
 }
 
 fn ir_binary() -> PathBuf {
-    // cargo test builds the bin; find it next to the test profile dir
-    let mut p = repo_root();
-    p.push("target/debug/ir");
-    if !p.exists() {
-        // fall back to cargo
-        let status = Command::new("cargo")
-            .args(["build", "-p", "ir-driver"])
-            .status()
-            .expect("cargo build");
-        assert!(status.success());
-    }
-    p
+    // Cargo points this at the exact binary built for the profile and
+    // target under test (including `--target <triple>` and `.exe`).
+    PathBuf::from(env!("CARGO_BIN_EXE_ir"))
 }
 
 struct Case {
@@ -72,12 +63,17 @@ fn norm(s: &str) -> String {
     // paths in `-->` lines are printed exactly as passed to the CLI,
     // so strip the repo-root prefix (and any home-dir prefix as a
     // fallback for symlinked checkouts).
-    let root = repo_root().to_string_lossy().to_string();
-    let bin = ir_binary().to_string_lossy().to_string();
+    //
+    // Snapshots are stored with LF and `/` separators, but a Windows
+    // checkout may hand us CRLF and the CLI prints `\`-joined paths,
+    // so normalize both before comparing.
+    let s = s.replace("\r\n", "\n").replace('\\', "/");
+    let root = repo_root().to_string_lossy().replace('\\', "/");
+    let bin = ir_binary().to_string_lossy().replace('\\', "/");
     let mut out = s.replace(&bin, "<ir>");
     out = out.replace(&format!("{root}/"), "");
     if let Some(home) = std::env::var_os("HOME") {
-        let home = home.to_string_lossy().to_string();
+        let home = home.to_string_lossy().replace('\\', "/");
         out = out.replace(&format!("{home}/"), "");
     }
     out
@@ -116,7 +112,7 @@ fn run_case(case: &Case, mode: &str) {
 
     // --- verify stderr ---
     if stderr_path.exists() {
-        let expected = fs::read_to_string(&stderr_path).unwrap();
+        let expected = norm(&fs::read_to_string(&stderr_path).unwrap());
         assert_eq!(
             stderr.trim_end(),
             expected.trim_end(),

@@ -12,6 +12,8 @@
 
 use std::process::ExitCode;
 
+mod modules;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match Cli::parse(&args) {
@@ -30,6 +32,7 @@ ir — the Iridium compiler (Phase 2: checked-memory interpreter)
 
 USAGE:
     ir run FILE.ir [OPTIONS]        type-check, then run in the checked interpreter
+    ir build FILE.ir [OPTIONS]      compile to a native executable (Phase 5)
     ir check FILE.ir [OPTIONS]      type-check only
     ir explain CODE                 long-form explanation of a diagnostic code
     ir --version | version          print the version
@@ -43,6 +46,8 @@ OPTIONS:
     --error-format=json             machine-readable diagnostics (one per line)
     --color=auto|always|never       terminal colors (default: auto)
     --deny-warnings                 treat warnings as errors
+    --release                       (build) optimize; no leak tracking
+    -o NAME | --out=NAME            (build) output executable name
 
 EXIT CODES:
     0    success (program ran, or no errors found)
@@ -54,6 +59,8 @@ EXIT CODES:
 enum Command {
     Run { file: String },
     Check { file: String },
+    /// Phase 5: compile to a native executable.
+    Build { file: String },
     Explain { code: String },
     Version,
 }
@@ -68,6 +75,10 @@ struct Cli {
     json: bool,
     color: ir_diag::ColorMode,
     deny_warnings: bool,
+    /// `ir build --release`
+    release: bool,
+    /// `ir build -o NAME`
+    output: Option<String>,
 }
 
 /// Execution tier for `ir run` (Phase 4): the Phase 2 tree-walker
@@ -88,20 +99,22 @@ impl Cli {
         let mut json = false;
         let mut color = ir_diag::ColorMode::Auto;
         let mut deny_warnings = false;
+        let mut release = false;
+        let mut output = None;
 
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let arg = a.as_str();
             match arg {
-                "run" | "check" => {
+                "run" | "check" | "build" => {
                     let file = it
                         .next()
                         .ok_or_else(|| format!("`{arg}` needs a file argument"))?
                         .clone();
-                    cmd = Some(if arg == "run" {
-                        Command::Run { file }
-                    } else {
-                        Command::Check { file }
+                    cmd = Some(match arg {
+                        "run" => Command::Run { file },
+                        "build" => Command::Build { file },
+                        _ => Command::Check { file },
                     });
                 }
                 "explain" => {
@@ -116,6 +129,17 @@ impl Cli {
                 "--time" => time = true,
                 "--error-format=json" => json = true,
                 "--deny-warnings" => deny_warnings = true,
+                "--release" => release = true,
+                _ if arg.starts_with("--out=") => {
+                    output = Some(arg["--out=".len()..].to_string());
+                }
+                "-o" => {
+                    output = Some(
+                        it.next()
+                            .ok_or_else(|| "`-o` needs a name".to_string())?
+                            .clone(),
+                    );
+                }
                 _ if arg.starts_with("--emit=") => {
                     emit = Some(arg["--emit=".len()..].to_string());
                 }
@@ -134,7 +158,7 @@ impl Cli {
         }
 
         let cmd = cmd.ok_or("no command given")?;
-        Ok(Cli { cmd, emit, backend, show_modes, time, json, color, deny_warnings })
+        Ok(Cli { cmd, emit, backend, show_modes, time, json, color, deny_warnings, release, output })
     }
 
     fn run(self) -> ExitCode {
@@ -146,6 +170,7 @@ impl Cli {
             Command::Explain { code } => self.explain(code),
             Command::Check { file } => self.compile_and(FilePurpose::Check, file),
             Command::Run { file } => self.compile_and(FilePurpose::Run, file),
+            Command::Build { file } => self.compile_and(FilePurpose::Build, file),
         }
     }
 
@@ -183,9 +208,26 @@ impl Cli {
         let (toks, mut diags) = ir_lexer::tokenize(file, &src);
         let lex_t = std::time::Instant::now();
 
-        let (chunk, pdiags) = ir_parser::parse(toks.clone());
+        let (mut chunk, pdiags) = ir_parser::parse(toks.clone());
         diags.extend(pdiags);
         let parse_t = std::time::Instant::now();
+
+        // Phase 7 modules: expand require("...") into hoisted wrapper
+        // functions before analysis (skipped when the parse failed).
+        let mod_t = std::time::Instant::now();
+        if !diags.iter().any(|d| d.level != ir_diag::Level::Warning) {
+            let root = std::path::Path::new(path)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default();
+            let loader = |p: &std::path::Path| -> Result<String, String> {
+                std::fs::read_to_string(p).map_err(|e| e.to_string())
+            };
+            if let Err(d) = modules::expand_requires(&mut chunk.block, &root, &mut sm, &loader) {
+                diags.push(d);
+            }
+        }
+        drop(mod_t);
 
         if self.emit.as_deref() == Some("tokens") {
             for t in &toks {
@@ -254,6 +296,35 @@ impl Cli {
                 eprintln!("timing: total {total:?}");
             }
             return ExitCode::SUCCESS;
+        }
+
+        // Phase 5: native build — Cranelift + cc
+        if purpose == FilePurpose::Build {
+            let mir = ir_mir::lower::lower_program(&analysis);
+            let name = self
+                .output
+                .clone()
+                .unwrap_or_else(|| {
+                    std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "a.out".into())
+                });
+            let out_dir = std::path::Path::new(".");
+            let t0 = std::time::Instant::now();
+            match ir_codegen::object::build(&mir, &src, out_dir, &name, self.release) {
+                Ok(paths) => {
+                    if self.time {
+                        eprintln!("timing: codegen+link {:?}", t0.elapsed());
+                    }
+                    println!("built {}", paths.exe.display());
+                    return ExitCode::SUCCESS;
+                }
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            }
         }
 
         // run on a big-stack thread; the analysis moves into it
@@ -338,4 +409,6 @@ impl Cli {
 enum FilePurpose {
     Check,
     Run,
+    /// Phase 5: native compilation via Cranelift + cc.
+    Build,
 }

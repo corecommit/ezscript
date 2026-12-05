@@ -38,6 +38,7 @@
 
 use crate::{lower::MirProgram, Callee, Const, MirFn, Operand, Place, Stmt, Term};
 use ir_diag::{code, Diagnostic};
+use ir_hir::stdexec::{self, std_cmp_vals, StdHost};
 use ir_hir::{Analysis, Builtin};
 use ir_span::Span;
 use std::cell::{Cell, RefCell};
@@ -1048,7 +1049,18 @@ impl<'a> MirVm<'a> {
                 self.exec_fn(*fid, argv, span)
             }
             Callee::Builtin(b) => self.call_builtin(*b, argv, span),
+            Callee::Std(f) => self.call_std(*f, argv, span),
         }
+    }
+
+    fn call_std(&self, f: ir_hir::StdFn, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+        stdexec::call_std(&MirHost, f, &argv).map_err(|msg| {
+            Diagnostic::error(
+                ir_diag::code::BAD_OPERATION,
+                format!("{}: {}", f.full_name(), msg),
+                span,
+            )
+        })
     }
 
     fn call_builtin(&self, b: Builtin, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
@@ -1181,5 +1193,146 @@ fn op_text(op: ir_parser::BinOp) -> &'static str {
         Ge => ">=",
         And => "and",
         Or => "or",
+    }
+}
+
+/// StdHost adapter for the MIR interpreter's Value.
+struct MirHost;
+
+impl StdHost for MirHost {
+    type Val = Value;
+
+    fn as_int(&self, v: &Value) -> Option<i64> {
+        match v {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+    fn as_float(&self, v: &Value) -> Option<f64> {
+        match v {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        }
+    }
+    fn as_str(&self, v: &Value) -> Option<String> {
+        match v {
+            Value::Str(s) => Some(s.as_str().to_string()),
+            _ => None,
+        }
+    }
+    fn as_array(&self, v: &Value) -> Option<Vec<Value>> {
+        match v {
+            Value::Array(a) => Some(a.borrow().clone()),
+            _ => None,
+        }
+    }
+    fn array_len(&self, v: &Value) -> Option<i64> {
+        match v {
+            Value::Array(a) => Some(a.borrow().len() as i64),
+            _ => None,
+        }
+    }
+    fn array_push(&self, v: &Value, elem: Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                a.borrow_mut().push(elem);
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_remove(&self, v: &Value, i: i64) -> Result<Value, String> {
+        match v {
+            Value::Array(a) => {
+                let n = a.borrow().len() as i64;
+                if i < 1 || i > n {
+                    return Err(format!(
+                        "index {i} is out of range (this array has {n} element(s))"
+                    ));
+                }
+                Ok(a.borrow_mut().remove((i - 1) as usize))
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_sort(&self, v: &Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                let mut xs = a.borrow().clone();
+                // stable insertion sort through the shared total order
+                for i in 1..xs.len() {
+                    let mut j = i;
+                    while j > 0 && std_cmp_vals(&MirHost, &xs[j - 1], &xs[j])? == std::cmp::Ordering::Greater {
+                        xs.swap(j - 1, j);
+                        j -= 1;
+                    }
+                }
+                *a.borrow_mut() = xs;
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_reverse(&self, v: &Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                a.borrow_mut().reverse();
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn mk_int(&self, i: i64) -> Value {
+        Value::Int(i)
+    }
+    fn mk_float(&self, f: f64) -> Value {
+        Value::Float(f)
+    }
+    fn mk_str(&self, s: String) -> Value {
+        Value::Str(Rc::new(s))
+    }
+    fn mk_bool(&self, b: bool) -> Value {
+        Value::Bool(b)
+    }
+    fn mk_nil(&self) -> Value {
+        Value::Nil
+    }
+    fn mk_opt_int(&self, o: Option<i64>) -> Value {
+        match o {
+            Some(i) => Value::Int(i),
+            None => Value::Nil,
+        }
+    }
+    fn mk_array(&self, items: Vec<Value>) -> Value {
+        Value::Array(Rc::new(RefCell::new(items)))
+    }
+    fn show(&self, v: &Value) -> String {
+        show(v)
+    }
+    fn val_eq(&self, a: &Value, b: &Value) -> bool {
+        deep_eq(a, b)
+    }
+}
+
+/// Deep structural equality (records/arrays by content, like `==`).
+fn deep_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Nil, Value::Nil) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => {
+            let (x, y) = (x.borrow(), y.borrow());
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| deep_eq(a, b))
+        }
+        (Value::Record(x), Value::Record(y)) => {
+            let (x, y) = (x.borrow(), y.borrow());
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|((ka, va), (kb, vb))| ka == kb && deep_eq(va, vb))
+        }
+        _ => false,
     }
 }

@@ -78,6 +78,11 @@ struct Slots {
     names: Vec<String>,
     spans: Vec<Span>,
     owning: Vec<bool>,
+    /// Phase 5: the static type of each slot (from HIR for named
+    /// bindings, from the lowered expression for temps). The native
+    /// backend uses this to keep int/float/bool slots unboxed; the
+    /// interpreter ignores it.
+    tys: Vec<ir_hir::Ty>,
     /// span-key -> local id, for named bindings
     by_decl: BTreeMap<(usize, usize), usize>,
     next_temp: usize,
@@ -89,6 +94,7 @@ impl Slots {
             names: Vec::new(),
             spans: Vec::new(),
             owning: Vec::new(),
+            tys: Vec::new(),
             by_decl: BTreeMap::new(),
             next_temp: 0,
         }
@@ -96,7 +102,7 @@ impl Slots {
 
     /// Declare a source-named slot (params and locals). Re-declaring
     /// the same span reuses the slot (analysis rounds may re-record).
-    fn named(&mut self, name: &str, span: Span, owning: bool) -> usize {
+    fn named(&mut self, name: &str, span: Span, owning: bool, ty: ir_hir::Ty) -> usize {
         let key = (span.lo, span.hi);
         if let Some(&i) = self.by_decl.get(&key) {
             return i;
@@ -105,15 +111,17 @@ impl Slots {
         self.names.push(name.to_string());
         self.spans.push(span);
         self.owning.push(owning);
+        self.tys.push(ty);
         self.by_decl.insert(key, id);
         id
     }
 
-    fn temp(&mut self) -> usize {
+    fn temp(&mut self, ty: ir_hir::Ty) -> usize {
         let id = self.names.len();
         self.names.push(format!("t{id}"));
         self.spans.push(Span::dummy());
         self.owning.push(false);
+        self.tys.push(ty);
         self.next_temp += 1;
         id
     }
@@ -135,7 +143,7 @@ fn lower_fn(
     // maps directly to the right MIR place. Params come first in the
     // HIR table too (they do — the analysis pushes them in order).
     for info in locals {
-        slots.named(&info.name, info.span, info.ty.is_owning());
+        slots.named(&info.name, info.span, info.ty.is_owning(), info.ty.clone());
     }
     // Temp ids continue after the last HIR local.
     let param_ids: Vec<usize> = params.to_vec();
@@ -149,7 +157,7 @@ fn lower_chunk(an: &Analysis) -> MirFn {
     let mut slots = Slots::new();
     let mut param_ids: Vec<usize> = Vec::new();
     for g in &an.program.globals {
-        slots.named(&g.name, g.span, g.ty.is_owning());
+        slots.named(&g.name, g.span, g.ty.is_owning(), g.ty.clone());
     }
     let _ = &mut param_ids;
     let mut b = Builder::new(an, slots, "main".to_string(), Vec::new());
@@ -309,6 +317,7 @@ impl<'a> Builder<'a> {
         let local_names = self.slots.names;
         let local_spans = self.slots.spans;
         let local_owning = self.slots.owning;
+        let local_tys = self.slots.tys;
 
         MirFn {
             name: self.fname,
@@ -317,6 +326,7 @@ impl<'a> Builder<'a> {
             blocks: self.blocks,
             local_spans,
             local_owning,
+            local_tys,
         }
     }
 
@@ -417,7 +427,7 @@ impl<'a> Builder<'a> {
                 match o {
                     Operand::Copy(p) | Operand::Move(p) => p,
                     Operand::Const(c) => {
-                        let out = Place::local(self.slots.temp());
+                        let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                         self.push_stmt(Stmt::Assign {
                             place: out.clone(),
                             value: Operand::Const(c),
@@ -428,8 +438,27 @@ impl<'a> Builder<'a> {
                 }
             }
             a::Expr::Field { base, field, span } => {
+                // math.pi / math.e: namespace constants, not fields
+                if let a::Expr::Var(bn) = &**base {
+                    if bn.name == "math" && res_of(self.an, bn.span).is_none() {
+                        if let Some((_, v)) = ir_hir::StdFn::VALUE
+                            .iter()
+                            .find(|(n, _)| *n == field.name.as_str())
+                        {
+                            // same shape as a Float literal: assign the
+                            // constant into a fresh temp place
+                            let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
+                            self.push_stmt(Stmt::Assign {
+                                place: out.clone(),
+                                value: Operand::Const(Const::Float(*v)),
+                                span: *span,
+                            });
+                            return out;
+                        }
+                    }
+                }
                 let bp = self.expr_to_place(base);
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 self.push_stmt(Stmt::GetField {
                     place: out.clone(),
                     base: bp,
@@ -441,7 +470,7 @@ impl<'a> Builder<'a> {
             a::Expr::Index { base, index, span } => {
                 let bp = self.expr_to_place(base);
                 let idx = self.expr(index);
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 self.push_stmt(Stmt::GetIndex {
                     place: out.clone(),
                     base: bp,
@@ -453,6 +482,19 @@ impl<'a> Builder<'a> {
             a::Expr::Call { func, args, span } => {
                 // builtin or user function
                 let (callee, argv): (Callee, Vec<Operand>) = match &**func {
+                    a::Expr::Field { base, field, .. } if {
+                        // string.upper(s) / math.sqrt(x) — std namespace
+                        // (only when the analyzer resolved it to Std)
+                        let r = res_of(self.an, func.span());
+                        matches!(r, Some(ir_hir::Res::Std(_)))
+                    } => {
+                        let f = match res_of(self.an, func.span()) {
+                            Some(ir_hir::Res::Std(f)) => f,
+                            _ => unreachable!("guarded above"),
+                        };
+                        let argv = self.plain_args(args);
+                        (Callee::Std(f), argv)
+                    }
                     a::Expr::Var(f) => match res_of(self.an, f.span) {
                         // plain top-level functions resolve to
                         // NsFunc("", "<fid>") (the hoist encodes the id)
@@ -514,7 +556,11 @@ impl<'a> Builder<'a> {
                         _ => (Callee::Func(usize::MAX), self.plain_args(args)),
                     },
                     a::Expr::Field { base, field, .. } => {
-                        if let a::Expr::Var(bn) = &**base {
+                        // std namespace? (string.upper — res says Std)
+                        if let Some(ir_hir::Res::Std(f)) = res_of(self.an, func.span()) {
+                            let argv = self.plain_args(args);
+                            (Callee::Std(f), argv)
+                        } else if let a::Expr::Var(bn) = &**base {
                             if let Some(&fid) = self
                                 .an
                                 .program
@@ -527,7 +573,17 @@ impl<'a> Builder<'a> {
                                 self.pending_callee = None;
                                 (Callee::Func(fid), argv)
                             } else {
-                                (Callee::Func(usize::MAX), self.plain_args(args))
+                                // function-valued record field
+                                // (`u.greet` from a module exports record)
+                                let fid = ty_of(self.an, func.span());
+                                let fid = match fid {
+                                    ir_hir::Ty::Func(f) => f,
+                                    _ => usize::MAX,
+                                };
+                                self.pending_callee = (fid != usize::MAX).then_some(fid);
+                                let argv = self.plain_args(args);
+                                self.pending_callee = None;
+                                (Callee::Func(fid), argv)
                             }
                         } else {
                             (Callee::Func(usize::MAX), self.plain_args(args))
@@ -535,7 +591,7 @@ impl<'a> Builder<'a> {
                     }
                     _ => (Callee::Func(usize::MAX), self.plain_args(args)),
                 };
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 self.push_stmt(Stmt::Call {
                     place: out.clone(),
                     callee,
@@ -545,6 +601,20 @@ impl<'a> Builder<'a> {
                 out
             }
             a::Expr::MethodCall { recv, method, args, span } => {
+                // std method sugar: s.upper() / xs.insert(v)
+                if let Some(ir_hir::Res::Std(f)) = res_of(self.an, *span) {
+                    let recv_op = self.expr_borrow(recv);
+                    let mut argv = vec![recv_op];
+                    argv.extend(self.plain_args(args));
+                    let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
+                    self.push_stmt(Stmt::Call {
+                        place: out.clone(),
+                        callee: Callee::Std(f),
+                        args: argv,
+                        span: *span,
+                    });
+                    return out;
+                }
                 // resolve like the interpreter: namespace function
                 let fid = self
                     .an
@@ -562,7 +632,7 @@ impl<'a> Builder<'a> {
                 let mut argv = vec![recv_op];
                 argv.extend(self.plain_args(args));
                 self.pending_callee = None;
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 self.push_stmt(Stmt::Call {
                     place: out.clone(),
                     callee: Callee::Func(fid),
@@ -581,7 +651,7 @@ impl<'a> Builder<'a> {
                 } else {
                     (self.expr(lhs), self.expr(rhs))
                 };
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 let stmt = match op {
                     BinOp::Concat => Stmt::Concat {
                         place: out.clone(),
@@ -617,7 +687,7 @@ impl<'a> Builder<'a> {
             a::Expr::Un { op, operand, span } => {
                 // `#xs` borrows: read owning places as copy
                 let v = self.expr_borrow(operand);
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty_of(self.an, e.span())));
                 if matches!(op, UnOp::Len) {
                     self.push_stmt(Stmt::Len { place: out.clone(), operand: v, span: *span });
                 } else {
@@ -632,7 +702,7 @@ impl<'a> Builder<'a> {
             }
             a::Expr::Table { fields, span } => {
                 let ty = ty_of(self.an, *span);
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(ty.clone()));
                 let mut positional = Vec::new();
                 let mut named: Vec<(String, Operand)> = Vec::new();
                 for f in fields {
@@ -669,7 +739,7 @@ impl<'a> Builder<'a> {
                 // `local function` bindings never reach here (handled
                 // by the Local arm); a stray closure is a front-end
                 // error already reported. Materialize nil.
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(Ty::Func(usize::MAX)));
                 self.push_stmt(Stmt::Assign {
                     place: out.clone(),
                     value: Operand::Const(Const::Nil),
@@ -683,14 +753,14 @@ impl<'a> Builder<'a> {
                 // match the tree-walker's `x is T` exactly for
                 // int/float/string/bool/nil.
                 let v = self.expr(expr);
-                let tag = Place::local(self.slots.temp());
+                let tag = Place::local(self.slots.temp(Ty::Str));
                 self.push_stmt(Stmt::Call {
                     place: tag.clone(),
                     callee: Callee::Builtin(Builtin::TypeOf),
                     args: vec![v],
                     span: *span,
                 });
-                let out = Place::local(self.slots.temp());
+                let out = Place::local(self.slots.temp(Ty::Bool));
                 self.push_stmt(Stmt::Cmp {
                     place: out.clone(),
                     op: BinOp::Eq,
@@ -743,7 +813,9 @@ impl<'a> Builder<'a> {
 
     /// Short-circuit `and`/`or` via control flow.
     fn short_circuit(&mut self, op: BinOp, lhs: &a::Expr, rhs: &a::Expr, span: Span) -> Place {
-        let out = Place::local(self.slots.temp());
+        // `a and b` / `a or b` yield one of the operands' values — the
+        // unified operand type (HIR's And/Or rule).
+        let out = Place::local(self.slots.temp(ty_of(self.an, span)));
         let l = self.expr(lhs);
         // out = l; if l truthy (and) / falsy (or) -> out = rhs
         self.push_stmt(Stmt::Assign { place: out.clone(), value: l, span });
@@ -789,7 +861,7 @@ impl<'a> Builder<'a> {
                     // back to allocating (unresolved = earlier error)
                     let slot = self
                         .place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, ty.is_owning()));
+                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, ty.is_owning(), ty.clone()));
                     let value = match init.get(i) {
                         Some(e) => self.expr(e),
                         None => Operand::Const(Const::Nil),
@@ -824,7 +896,7 @@ impl<'a> Builder<'a> {
                 // desugar: tmp = target op value; target = tmp
                 let cur = self.expr(target);
                 let rhs = self.expr(value);
-                let tmp = Place::local(self.slots.temp());
+                let tmp = Place::local(self.slots.temp(ty_of(self.an, *span)));
                 let stmt = match op {
                     BinOp::Concat => Stmt::Concat {
                         place: tmp.clone(),
@@ -878,7 +950,11 @@ impl<'a> Builder<'a> {
                 self.seal(Term::Goto(header));
                 // header: cond branch
                 self.switch_to(header);
-                let c = self.expr(cond);
+                // the condition only *looks* at the value (truthiness
+                // test) — it borrows, matching the tree-walker (which
+                // never moves on test). `if t then`/`while t do` must
+                // leave `t` usable afterwards.
+                let c = self.expr_borrow(cond);
                 self.seal(Term::Branch {
                     cond: c,
                     then_blk: body_blk,
@@ -925,7 +1001,9 @@ impl<'a> Builder<'a> {
                     self.seal_into(b, Term::Goto(cond_blk));
                 }
                 self.switch_to(cond_blk);
-                let c = self.expr(cond);
+                // truthiness test borrows (see While): `repeat ... until t`
+                // leaves `t` usable afterwards, like the tree-walker.
+                let c = self.expr_borrow(cond);
                 self.seal(Term::Branch {
                     cond: c,
                     then_blk: body_blk,
@@ -946,7 +1024,7 @@ impl<'a> Builder<'a> {
                 self.switch_to(init);
                 let ivar = self
                     .place_for(var.span)
-                    .unwrap_or_else(|| self.slots.named(&var.name, var.span, false));
+                    .unwrap_or_else(|| self.slots.named(&var.name, var.span, false, ty_of(self.an, var.span)));
                 let sv = self.expr(start);
                 self.push_stmt(Stmt::Assign {
                     place: Place::local(ivar),
@@ -954,13 +1032,14 @@ impl<'a> Builder<'a> {
                     span: var.span,
                 });
                 let limit_op = self.expr(limit);
-                let limit_slot = self.slots.temp();
+                let limit_ty = ty_of(self.an, limit.span());
+                let limit_slot = self.slots.temp(limit_ty);
                 self.push_stmt(Stmt::Assign {
                     place: Place::local(limit_slot),
                     value: limit_op,
                     span: var.span,
                 });
-                let step_slot = self.slots.temp();
+                let step_slot = self.slots.temp(ty_of(self.an, limit.span()));
                 let step_val = match step {
                     Some(e) => self.expr(e),
                     None => Operand::Const(Const::Int(1)),
@@ -974,7 +1053,7 @@ impl<'a> Builder<'a> {
 
                 // header: i <= limit ? body : exit
                 self.switch_to(header);
-                let cmp = Place::local(self.slots.temp());
+                let cmp = Place::local(self.slots.temp(Ty::Bool));
                 self.push_stmt(Stmt::Cmp {
                     place: cmp.clone(),
                     op: BinOp::Le,
@@ -1026,9 +1105,10 @@ impl<'a> Builder<'a> {
                 if let a::Expr::Call { func, args, .. } = iter {
                     if let a::Expr::Var(f) = &**func {
                         if (f.name == "ipairs" || f.name == "pairs") && args.len() == 1 {
-                            if let Some(root) = self.place_for(args[0].span()) {
-                                // snapshot: items = copy(xs)
-                                let snap = self.slots.temp();
+                        if let Some(root) = self.place_for(args[0].span()) {
+                            // snapshot: items = copy(xs)
+                            let snap_ty = ty_of(self.an, args[0].span());
+                            let snap = self.slots.temp(snap_ty);
                                 self.push_stmt(Stmt::DeepCopy {
                                     place: Place::local(snap),
                                     base: Operand::Copy(Place::local(root)),
@@ -1053,7 +1133,7 @@ impl<'a> Builder<'a> {
                 let _ = span;
 
                 // k = 0 counter; loop: k += 1; v = items[k]; if v ~= nil
-                let counter = self.slots.temp();
+                let counter = self.slots.temp(Ty::Int);
                 self.push_stmt(Stmt::Assign {
                     place: Place::local(counter),
                     value: Operand::Const(Const::Int(0)),
@@ -1062,11 +1142,11 @@ impl<'a> Builder<'a> {
                 // k/v bindings
                 let kvar = names.first().map(|n| {
                     self.place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, false))
+                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, false, ty_of(self.an, n.span)))
                 });
                 let vvar = names.get(1).map(|n| {
                     self.place_for(n.span)
-                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, true))
+                        .unwrap_or_else(|| self.slots.named(&n.name, n.span, true, ty_of(self.an, n.span)))
                 });
 
                 let header = self.new_block();
@@ -1077,7 +1157,7 @@ impl<'a> Builder<'a> {
 
                 // header: k+1; v = items[k+1]; v ~= nil ?
                 self.switch_to(header);
-                let next_k = self.slots.temp();
+                let next_k = self.slots.temp(Ty::Int);
                 self.push_stmt(Stmt::Bin {
                     place: Place::local(next_k),
                     op: BinOp::Add,
@@ -1102,7 +1182,7 @@ impl<'a> Builder<'a> {
                 // the element instead of length (works for nil-holes):
                 // cond = v ~= nil (only when v exists)
                 if let Some(vp) = vvar {
-                    let cond = self.slots.temp();
+                    let cond = self.slots.temp(Ty::Bool);
                     self.push_stmt(Stmt::Cmp {
                         place: Place::local(cond),
                         op: BinOp::Ne,
@@ -1306,7 +1386,9 @@ impl<'a> Builder<'a> {
         let else_blk = self.new_block();
         let join = self.new_block();
 
-        let c = self.expr(cond);
+        // the condition only *looks* (truthiness) — it borrows, like
+        // While/Repeat conditions; `if t then` must not move `t`.
+        let c = self.expr_borrow(cond);
         self.seal(Term::Branch {
             cond: c,
             then_blk,

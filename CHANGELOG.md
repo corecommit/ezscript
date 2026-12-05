@@ -1,3 +1,129 @@
+## [0.3.0] — Phase 6+7: standard library and modules
+
+### Added
+- **Standard library** (SPEC §13): `string` (len sub upper lower rep
+  find format byte char starts ends trim split), `math` (abs floor
+  ceil sqrt min max pow sin cos tan, wrapping_/checked_ int ops,
+  deterministic seedable random, pi/e constants), `table` (insert
+  remove sort concat contains reverse). Dotted form (`string.upper(s)`)
+  and method sugar (`s.upper()`, `xs.insert(v)`, `x.abs()`), with
+  typed arity/param diagnostics. Identical semantics on the
+  tree-walker, MIR interpreter and native backend (shared
+  `ir-hir::stdexec`; native dispatch via one `irrt_std` C-ABI entry).
+- **Modules** (SPEC §9): `local M = require("./util")`. A file is a
+  module; top-level non-`local` assignments and `function name()`
+  declarations are exported. Static paths only; cycles are rejected
+  with the require span; module sources render in diagnostics.
+- `examples/stdlib.ir`, `examples/modules/`, UI tests for every
+  stdlib namespace and module loading.
+- GitHub Actions workflow: test matrix (ubuntu/windows), release
+  packaging on `v*` tags.
+
+### Fixed
+- Native tier: comparisons always `true` and loops hanging
+  (`irrt_val_bool`/`val_float` by-value leftovers) — Phase 5 debts.
+- ipairs value variables typed `Opt(elem)` with in-body narrowing
+  (exit-iteration nil no longer becomes `0`).
+- The last native leak-report cases: `copy()`/ipairs snapshots now
+  borrow their base; `sieve.ir` and `iterate-copy.ir` pass the native
+  differential suite unmarked.
+- Calling a function-valued record field (`u.greet(...)`) works on
+  all tiers; `local function` inside a function no longer panics the
+  analyzer in re-analysis rounds.
+
+### Known limitations (documented in PHASE7_REPORT.md)
+- `table.map`/`table.filter` are type-checked but not executed
+  (higher-order calls across tiers are the next step).
+- MIR/native reading a module-level exported variable from inside an
+  exported function can resolve to the wrong slot in some shapes
+  (tree-walker is correct); see the report for the repro.
+
+## [0.2.1] — Phase 6 (slice 1): native-tier hardening
+
+### Fixed (all found by the native differential suite)
+- `irrt_val_bool` / `irrt_val_float` still had by-value signatures
+  from before the pointer-ABI rework: every comparison read the
+  pointer bits as the payload, so `4 > 5` was `true` and every
+  `while i <= n` loop hung forever (native tier).
+- ipairs loop value variables were typed as the element type, but
+  the iterator protocol assigns nil on the exiting iteration; the
+  unboxed int slot turned that nil into `0` and `p ~= nil` never
+  terminated. Value variables are now `Opt(elem)` with flow
+  narrowing to `elem` inside the body (front end, all tiers).
+- `copy(x)` leaked/double-cloned through the argv buffer; it is now
+  a pure borrow + fresh deep copy (interpreter semantics).
+- Read-only builtins (`copy`/`ipairs`/`tostring`/`tonumber`/
+  `type_of`) borrow their arguments; `print` and user functions
+  consume + release them (parameter-mode table in MEMORY_MODEL §2).
+- `ir build` raced on a fixed `libir_rt.a` path when builds ran
+  concurrently; the runtime archive now gets a unique name per link.
+- The native differential harness itself: absolute per-process
+  output paths, and build diagnostics concatenated with the
+  program's runtime output (compile-time vs run-time detection
+  sites now compare correctly).
+
+### Known issues (marked `-- skip-native`, see PHASE6_REPORT.md)
+- `iterate-copy.ir` and `examples/sieve.ir` exit with a correct
+  output but report a leaked array at exit (IR0620) on the native
+  tier; root cause narrowed to the `Stmt::Assign` Copy-clone
+  lifetime, minimal repro preserved in the report.
+
+### Tests
+- 107/107 green, including the now-green 3-way native differential
+  suite (run-pass + panics + examples) and the 2-way interpreter
+  differential suite.
+
+## [0.2.0] — Phase 5: native compiler (Cranelift)
+
+### Added
+- `ir build FILE.ir [--release] [-o NAME]`: compile to a standalone
+  native executable. Cranelift (0.122) lowers the checked MIR to an
+  object file; the system `cc` links it with the embedded
+  `libir_rt.a` runtime. Debug profile (default) enables the leak
+  registry (IR0620 at exit); `--release` optimizes (`opt_level=speed`)
+  and disables tracking.
+- `ir-rt` crate: native runtime — 16-byte tagged `Val`, refcounted
+  arrays/records/strings mirroring the interpreter's `Rc` semantics,
+  the full checked operation set (overflow IR0601, div-by-zero
+  IR0602, OOB IR0603 with creation-site notes, moved-value IR0382,
+  unknown-field IR0410) with byte-identical diagnostic rendering
+  from the embedded `IRR_SRC`/`IRR_SITES` source+span table, leak
+  registry, 512-frame depth budget (IR0605), and the `irr_boot`
+  entry shim.
+- `ir-codegen` crate: MIR→Cranelift lowering. Pointer ABI (all Vals
+  through `*const/*mut` stack slots — no struct-by-value ABI
+  hazards), unboxed int/float/bool locals (inline checked int
+  arithmetic, IEEE float ops), per-function arity+depth prologue,
+  move poisoning, epilogue slot release, uniform
+  `fn(argc, argv, ret)` user-function ABI.
+- Flow-sensitive nil-narrowing in the analyzer (SPEC §2.5):
+  `if x ~= nil then` now types `x` as `T` inside the arm (and the
+  else-arm of `x == nil`). Previously only documented, not enforced.
+- `IR0620` leak-at-exit diagnostic (code, explain entry, renderer).
+- `tests/diff_native.rs`: native-vs-interpreter differential harness
+  (run-pass + panics + examples; byte-identical stdout/exit code,
+  stderr modulo the file path).
+
+### Fixed
+- MIR lowering: branch conditions (`if t then`, `while r do`,
+  `repeat ... until`) borrowed owning values instead of moving them
+  (they poisoned the value and diverged from the tree-walker).
+- Native tier bugs found while bringing up codegen: I64X2 vector
+  `iconst` (verifier), prologue/entry-block collision (dedicated
+  prologue block), `irrt_check_arity` argument types, missing `ret`
+  buffer in `irr_boot`→`irr_main` (garbage pointer crash), RecPair
+  24-byte stride, leaked clones for branch conditions and `#xs`.
+
+### Known gaps (honest)
+- The native differential suite currently FAILS on several cases
+  while the underlying programs run correctly when built manually:
+  the harness invokes `ir build` in a way that still needs debugging
+  (environment/path), and two real divergences are being fixed
+  (`copy-is-a-word.ir` exits 101 natively; `class.ir` method idiom).
+- `--emit=asm`, `--sanitize`, release-profile benchmarks vs Rust
+  (bench/ suite), Windows linking story: NOT implemented in this
+  phase slice; documented in PHASE5_REPORT.md.
+
 # Changelog
 
 ## 0.1.0 — Phase 4: MIR interpreter + differential testing

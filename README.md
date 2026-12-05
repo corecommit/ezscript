@@ -1,5 +1,21 @@
 # Iridium
 
+## Quick start
+
+```bash
+cargo build --release -p ir-driver          # builds the `ir` compiler
+./target/release/ir run examples/stdlib.ir  # run in the checked interpreter
+./target/release/ir build hello.ir -o hello # compile to a native executable
+./hello
+```
+
+The language: Lua-flavored surface, statically checked, ownership and
+parameter modes inferred. Standard library: `string`, `math`, `table`
+namespaces — dotted (`string.upper(s)`) or method form (`s.upper()`).
+Modules: `local M = require("./util")` — a file is a module, top-level
+non-`local` is exported. See `docs/SPEC.md`, `docs/USAGE.md` and
+`examples/`.
+
 **Lua's syntax. Rust's guarantees.** A statically-typed, memory-safe
 language a Lua programmer can read without learning new notation —
 underneath, the compiler enforces ownership, moves, borrowing with

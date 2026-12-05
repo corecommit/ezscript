@@ -106,6 +106,15 @@ pub(crate) const EXPLANATIONS: &[(&str, &str)] = &[
         nested calls) so a bug cannot hang or crash the machine.\n\n\
         Look for a missing base case, e.g.:\n\n\
         function count(n)\n            if n == 0 then return 0 end\n            return 1 + count(n - 1)\n        end"),
+    entry!(code::LEAK_AT_EXIT, "An allocation was still alive when the program exited.\n\n\
+        Iridium's checked-memory modes (`ir run`, and `ir build`\n\
+        debug profile) track every array and record to the end; a\n\
+        value nobody released is reported with the line that created\n\
+        it.\n\n\
+        In safe Iridium every value has an owner, so a leak usually\n\
+        means a cycle of shared values (Phase 8) or a runtime bug —\n\
+        please report true positives. `ir build --release` does not\n\
+        check for leaks (MEMORY_MODEL §6)."),
     entry!(code::UNUSED_VARIABLE, "A local was declared but never used.\n\n\
         Remove it, or rename to start with `_` to keep it on purpose."),
     entry!(code::SHADOWED_VARIABLE, "An inner declaration hides an outer one with the same name.\n\n\

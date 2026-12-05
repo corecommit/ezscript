@@ -1,2 +1,2 @@
-total = 0
+-- `print(total)` reads a name never assigned or declared anywhere
 print(total)

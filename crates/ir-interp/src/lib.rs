@@ -24,7 +24,8 @@
 //! static and lands with MIR — documented in MEMORY_MODEL.md §9).
 
 use ir_diag::{code, Diagnostic};
-use ir_hir::{Analysis, Builtin, Mode, Res, Ty};
+use ir_hir::stdexec::{self, StdHost};
+use ir_hir::{Analysis, Builtin, Mode, Res, StdFn, Ty};
 use ir_parser::{ast as a, BinOp, UnOp};
 use ir_span::{FileId, Span};
 use std::cell::{Cell, RefCell};
@@ -227,6 +228,16 @@ impl<'a, 'p> Vm<'a, 'p> {
                         })?;
                     Ok(Value::Func(fid))
                 }
+            }
+            Res::Std(f) => {
+                // std functions are not first-class values yet; the
+                // Call path handles them directly. Reading one as a
+                // value yields a clear runtime error instead.
+                Err(Diagnostic::error(
+                    code::NOT_A_FUNCTION,
+                    format!("`{}` is a built-in function, not a value", f.full_name()),
+                    Span::dummy(),
+                ))
             }
             Res::Builtin(_) | Res::Error => Ok(Value::Nil),
         }
@@ -714,6 +725,16 @@ impl<'a, 'p> Vm<'a, 'p> {
                 Ok(v)
             }
             a::Expr::Field { base, field, span } => {
+                // math.pi / math.e constants
+                if let a::Expr::Var(bn) = &**base {
+                    if bn.name == "math" && self.res(bn.span).is_none() {
+                        if let Some((_, v)) =
+                            StdFn::VALUE.iter().find(|(n, _)| *n == field.name.as_str())
+                        {
+                            return Ok(Value::Float(*v));
+                        }
+                    }
+                }
                 let b = self.eval(base, frame)?;
                 match b {
                     Value::Record(r) => {
@@ -792,6 +813,29 @@ impl<'a, 'p> Vm<'a, 'p> {
             a::Expr::MethodCall { recv, method, args, span } => {
                 let recv_v = self.eval(recv, frame)?;
                 let mut argv = self.eval_args(args, frame)?;
+                // std method sugar first (s.upper(), xs.insert(v)) —
+                // unless a user namespace declared this method name
+                let user_has = self
+                    .an
+                    .program
+                    .namespaces
+                    .values()
+                    .any(|ms| ms.contains_key(&method.name));
+                if !user_has {
+                    if let Some(f) = StdFn::method_for(
+                        &self
+                            .an
+                            .types
+                            .get(&(recv.span().lo, recv.span().hi))
+                            .cloned()
+                            .unwrap_or(Ty::Unknown),
+                        &method.name,
+                    ) {
+                        let mut full = vec![recv_v.clone()];
+                        full.append(&mut argv);
+                        return self.call_std(f, full, *span);
+                    }
+                }
                 // find the namespace function for this method
                 let fid = self
                     .an
@@ -990,6 +1034,14 @@ impl<'a, 'p> Vm<'a, 'p> {
         }
         if let a::Expr::Field { base, field, .. } = func {
             if let a::Expr::Var(bn) = &**base {
+                // std namespace first (a user local shadows it —
+                // namespaces.get below only has user namespaces)
+                if !matches!(bn.name.as_str(), "string" | "math" | "table")
+                    || self.an.program.namespaces.contains_key(&bn.name)
+                {
+                } else if let Some(f) = StdFn::from_parts(&bn.name, &field.name) {
+                    return self.call_std(f, argv, span);
+                }
                 if let Some(&fid) = self
                     .an
                     .program
@@ -1055,13 +1107,20 @@ impl<'a, 'p> Vm<'a, 'p> {
                 }
             }
             _ => {
-                // maybe a Var that holds a func value (local f = function)
+                // a Var or Field that holds a func value
+                // (local f = function; record field u.greet — modules)
                 if let a::Expr::Var(n) = func {
                     if let Some(Res::Local(f, i)) = self.res(n.span) {
                         if let Some(Value::Func(fid)) = frame.locals.borrow().get(*i).cloned() {
                             let (ret, _) = self.call_function(fid, argv, span, frame)?;
                             return Ok(ret);
                         }
+                    }
+                }
+                if let a::Expr::Field { .. } = func {
+                    if let Ok(Value::Func(fid)) = self.eval(func, frame) {
+                        let (ret, _) = self.call_function(fid, argv, span, frame)?;
+                        return Ok(ret);
                     }
                 }
                 let d = Diagnostic::error(
@@ -1226,6 +1285,17 @@ impl<'a, 'p> Vm<'a, 'p> {
                 Err(d)
             }
         }
+    }
+
+    /// Execute a standard-library function (SPEC §13).
+    fn call_std(&self, f: StdFn, argv: Vec<Value>, span: Span) -> Result<Value, Diagnostic> {
+        stdexec::call_std(&TreeHost, f, &argv).map_err(|msg| {
+            Diagnostic::error(
+                code::BAD_OPERATION,
+                format!("{}: {}", f.full_name(), msg),
+                span,
+            )
+        })
     }
 
     /// Lua-style rendering for print/tostring.
@@ -1423,6 +1493,181 @@ impl PlaceCell {
 struct Frame {
     fid: usize,
     locals: RefCell<Vec<Value>>,
+}
+
+/// Standalone `show` (same rendering as print/tostring).
+fn show_val(v: &Value) -> String {
+    match v {
+        Value::Nil => "nil".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(i) => i.to_string(),
+        Value::Float(f) => {
+            if f.fract() == 0.0 && f.is_finite() {
+                format!("{f:.1}")
+            } else {
+                format!("{f}")
+            }
+        }
+        Value::Str(s) => s.as_str().to_string(),
+        Value::Array(a) => {
+            let items = a.borrow();
+            let parts: Vec<String> = items.iter().map(show_val).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        Value::Record(r) => {
+            let fields = r.borrow();
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(k, v)| format!("{k} = {}", show_val(v)))
+                .collect();
+            format!("{{{}}}", parts.join(", "))
+        }
+        Value::Func(_) => "<function>".to_string(),
+        Value::Moved(_) => "<moved>".to_string(),
+    }
+}
+
+/// Deep structural equality (records/arrays by content).
+fn deep_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Nil, Value::Nil) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => {
+            let (x, y) = (x.borrow(), y.borrow());
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| deep_eq(a, b))
+        }
+        (Value::Record(x), Value::Record(y)) => {
+            let (x, y) = (x.borrow(), y.borrow());
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y.iter())
+                    .all(|((ka, va), (kb, vb))| ka == kb && deep_eq(va, vb))
+        }
+        _ => false,
+    }
+}
+
+/// StdHost adapter for the tree-walker's Value.
+struct TreeHost;
+
+impl StdHost for TreeHost {
+    type Val = Value;
+
+    fn as_int(&self, v: &Value) -> Option<i64> {
+        match v {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+    fn as_float(&self, v: &Value) -> Option<f64> {
+        match v {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        }
+    }
+    fn as_str(&self, v: &Value) -> Option<String> {
+        match v {
+            Value::Str(s) => Some(s.as_str().to_string()),
+            _ => None,
+        }
+    }
+    fn as_array(&self, v: &Value) -> Option<Vec<Value>> {
+        match v {
+            Value::Array(a) => Some(a.borrow().clone()),
+            _ => None,
+        }
+    }
+    fn array_len(&self, v: &Value) -> Option<i64> {
+        match v {
+            Value::Array(a) => Some(a.borrow().len() as i64),
+            _ => None,
+        }
+    }
+    fn array_push(&self, v: &Value, elem: Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                a.borrow_mut().push(elem);
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_remove(&self, v: &Value, i: i64) -> Result<Value, String> {
+        match v {
+            Value::Array(a) => {
+                let n = a.borrow().len() as i64;
+                if i < 1 || i > n {
+                    return Err(format!(
+                        "index {i} is out of range (this array has {n} element(s))"
+                    ));
+                }
+                Ok(a.borrow_mut().remove((i - 1) as usize))
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_sort(&self, v: &Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                let mut xs = a.borrow().clone();
+                for i in 1..xs.len() {
+                    let mut j = i;
+                    while j > 0
+                        && stdexec::std_cmp_vals(&TreeHost, &xs[j - 1], &xs[j])?
+                            == std::cmp::Ordering::Greater
+                    {
+                        xs.swap(j - 1, j);
+                        j -= 1;
+                    }
+                }
+                *a.borrow_mut() = xs;
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn array_reverse(&self, v: &Value) -> Result<(), String> {
+        match v {
+            Value::Array(a) => {
+                a.borrow_mut().reverse();
+                Ok(())
+            }
+            _ => Err("not an array".to_string()),
+        }
+    }
+    fn mk_int(&self, i: i64) -> Value {
+        Value::Int(i)
+    }
+    fn mk_float(&self, f: f64) -> Value {
+        Value::Float(f)
+    }
+    fn mk_str(&self, s: String) -> Value {
+        Value::Str(Rc::new(s))
+    }
+    fn mk_bool(&self, b: bool) -> Value {
+        Value::Bool(b)
+    }
+    fn mk_nil(&self) -> Value {
+        Value::Nil
+    }
+    fn mk_opt_int(&self, o: Option<i64>) -> Value {
+        match o {
+            Some(i) => Value::Int(i),
+            None => Value::Nil,
+        }
+    }
+    fn mk_array(&self, items: Vec<Value>) -> Value {
+        Value::Array(Rc::new(RefCell::new(items)))
+    }
+    fn show(&self, v: &Value) -> String {
+        show_val(v)
+    }
+    fn val_eq(&self, a: &Value, b: &Value) -> bool {
+        deep_eq(a, b)
+    }
 }
 
 #[cfg(test)]

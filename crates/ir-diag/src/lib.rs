@@ -61,6 +61,10 @@ pub mod code {
     pub const INDEX_OUT_OF_RANGE: &str = "IR0603";
     pub const BAD_OPERATION: &str = "IR0604";
     pub const RECURSION_TOO_DEEP: &str = "IR0605";
+    /// An allocation was still live when the program exited
+    /// (checked-memory modes only). Reported by the leak registry
+    /// (MEMORY_MODEL §6). Phase 5.
+    pub const LEAK_AT_EXIT: &str = "IR0620";
     // warnings
     pub const UNUSED_VARIABLE: &str = "IRW0103";
     pub const SHADOWED_VARIABLE: &str = "IRW0104";

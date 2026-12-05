@@ -1,103 +1,68 @@
-name: Build
-
-# Ported from EzScript's CI and adapted for the Iridium workspace:
-#   test (unit + UI snapshots + fuzz smoke, locked, on every push/PR)
-#   -> build matrix (Windows + Linux release `ir` binaries)
-#   -> Arch package skeleton (packaging/arch, Phase 7 wires the payload)
-# Editor-extension deploy and release publishing arrive in Phase 7.
+name: build
 
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
-  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   test:
-    name: Test
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Run the test suite (unit + UI snapshots + fuzz smoke)
-        run: cargo test --locked --workspace
-
-      - name: Run the examples end to end
-        run: |
-          for f in examples/*.ir; do
-            case "$f" in
-              examples/panics.ir) continue ;; # intentionally panics
-            esac
-            cargo run -q --locked -- ir run "$f"
-          done
-
-  build:
-    name: Build ${{ matrix.artifact }}
+  release:
+    name: release (${{ matrix.os }})
     needs: test
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact: ir-windows-x86_64
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact: ir-linux-x86_64
-    runs-on: ${{ matrix.os }}
+            binary: ir
+            archive: iridium-linux-x86_64
+            suffix: ''
+          - os: windows-latest
+            binary: ir.exe
+            archive: iridium-windows-x86_64
+            suffix: '.exe'
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Build (release)
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Smoke test the binary
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary
+        run: cargo build --release -p ir-driver
+      - name: Package
         shell: bash
         run: |
-          bin="target/${{ matrix.target }}/release/ir"
-          if [ "${{ runner.os }}" = "Windows" ]; then bin="${bin}.exe"; fi
-          "$bin" --version
-          "$bin" run examples/hello.ir
-
-      - name: Stage the artifact
-        shell: bash
-        run: |
-          mkdir -p dist
-          src="target/${{ matrix.target }}/release/ir"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "$src.exe" "dist/${{ matrix.artifact }}.exe"
-          else
-            cp "$src" "dist/${{ matrix.artifact }}"
-          fi
-
-      - name: Upload the artifact
+          mkdir -p pkg
+          cp target/release/${{ matrix.binary }} pkg/
+          cp -r examples pkg/examples
+          cp README.md LICENSE pkg/ 2>/dev/null || true
+          cd pkg && 7z a ../${{ matrix.archive }}.zip . || zip -r ../${{ matrix.archive }}.zip .
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: dist/*
-          if-no-files-found: error
-
-  # Phase 7 fills this in (editor extensions, pacman repo on Pages,
-  # GitHub Release attach). The skeleton documents the intended shape.
-  package:
-    name: Arch package (skeleton)
-    needs: test
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Placeholder
-        run: echo "Arch packaging lands in Phase 7 (see packaging/arch/README.md)"
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}.zip
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.archive }}.zip

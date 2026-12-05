@@ -16,5 +16,6 @@ ir-diag = { path = "../ir-diag" }
 ir-lexer = { path = "../ir-lexer" }
 ir-parser = { path = "../ir-parser" }
 ir-hir = { path = "../ir-hir" }
+ir-codegen = { path = "../ir-codegen" }
 ir-mir = { path = "../ir-mir" }
 ir-interp = { path = "../ir-interp" }

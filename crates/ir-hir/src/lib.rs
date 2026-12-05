@@ -3,6 +3,10 @@
 //! plus resolution and type tables) — Phase 3 lowers it to MIR.
 
 pub mod analyze;
+pub mod stdexec;
+pub mod stdfn;
+
+pub use stdfn::{Param, StdFn};
 
 pub use analyze::{analyze, closest};
 
@@ -210,6 +214,8 @@ pub enum Res {
     Builtin(Builtin),
     /// `Account.new` style namespace function.
     NsFunc(String, String),
+    /// Standard-library function (`string.upper`, `math.sqrt`, ...).
+    Std(StdFn),
     /// Unresolved (error already reported).
     Error,
 }

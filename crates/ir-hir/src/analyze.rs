@@ -36,6 +36,7 @@ pub fn analyze(chunk: &a::Chunk, file: ir_span::FileId) -> Analysis {
         cur_fn: None,
         file,
         local_fn_decls: BTreeMap::new(),
+        narrow: Vec::new(),
     };
 
     // Pass A: register all top-level function declarations (hoisted,
@@ -141,6 +142,10 @@ struct Cx {
     /// across analysis rounds: each FnInfo is pushed exactly once,
     /// so function ids stay stable).
     local_fn_decls: BTreeMap<(usize, usize), FuncId>,
+    /// Flow narrowing (SPEC §2.5): inside `if x ~= nil then`, `x`'s
+    /// type is `T` instead of `T?`. One frame per narrowed scope;
+    /// pushed by check_stmt's If/While/Repeat arms, popped after.
+    narrow: Vec<BTreeMap<(Option<FuncId>, LocalIdx), Ty>>,
 }
 
 impl Cx {
@@ -351,6 +356,26 @@ fn hoist_toplevel(cx: &mut Cx, block: &a::Block) {
             a::Stmt::TypeDecl { name, def, .. } => {
                 cx.enum_types
                     .insert(name.name.clone(), def.variants.iter().map(|v| v.name.name.clone()).collect());
+            }
+            // Top-level assignment without `local` = a global binding
+            // (Lua's shape; SPEC §9 modules export this way). Hoist the
+            // name so it resolves before the assignment statement runs.
+            a::Stmt::Assign { targets, .. } => {
+                for t in targets {
+                    if let a::Expr::Var(n) = t {
+                        if cx.lookup_global(&n.name).is_none() {
+                            let idx = cx.globals.len();
+                            cx.globals.push(LocalInfo {
+                                name: n.name.clone(),
+                                ty: Ty::Unknown,
+                                span: n.span,
+                                mode: Mode::Read,
+                                is_param: false,
+                            });
+                            cx.scopes[0].names.insert(n.name.clone(), Res::Global(idx));
+                        }
+                    }
+                }
             }
             a::Stmt::Local { names, .. } => {
                 // local f = function() ... end : declare now (used before
@@ -660,7 +685,24 @@ fn check_stmt(cx: &mut Cx, stmt: &a::Stmt) {
                                         break;
                                     }
                                 }
-                                Res::Local(f, idx.unwrap_or(cx.funcs[f].locals.len()))
+                                let idx = match idx {
+                                    Some(i) => i,
+                                    // the final rounds truncate body locals
+                                    // to params only; re-declare the
+                                    // binding so its index is valid
+                                    None => {
+                                        let i = cx.funcs[f].locals.len();
+                                        cx.funcs[f].locals.push(LocalInfo {
+                                            name: n.name.clone(),
+                                            ty: Ty::Func(existing),
+                                            span: n.span,
+                                            mode: Mode::Read,
+                                            is_param: false,
+                                        });
+                                        i
+                                    }
+                                };
+                                Res::Local(f, idx)
                             }
                             None => {
                                 let mut idx = None;
@@ -864,11 +906,32 @@ fn check_stmt(cx: &mut Cx, stmt: &a::Stmt) {
             check_expr(cx, e);
         }
         S::If { arms, else_, .. } => {
-            for (c, b) in arms {
+            // Flow narrowing (SPEC §2.5): `if x ~= nil then` sees `x`
+            // as `T` inside the arm; `if x == nil then` narrows in the
+            // ELSE arm instead. Only the first arm's direct pattern is
+            // handled (documented limitation — see SYNTAX.md).
+            for (i, (c, b)) in arms.iter().enumerate() {
                 check_expr(cx, c);
-                check_block(cx, b);
+                let narrowed = if i == 0 { narrow_from_cond(cx, c, false) } else { None };
+                if let Some(n) = narrowed {
+                    cx.narrow.push(n);
+                    check_block(cx, b);
+                    cx.narrow.pop();
+                } else {
+                    check_block(cx, b);
+                }
             }
+            // else arm: narrow on the INVERSE of the first condition
             if let Some(b) = else_ {
+                if let Some((c, _)) = arms.first() {
+                    let inv = narrow_from_cond(cx, c, true);
+                    if let Some(n) = inv {
+                        cx.narrow.push(n);
+                        check_block(cx, b);
+                        cx.narrow.pop();
+                        return;
+                    }
+                }
                 check_block(cx, b);
             }
         }
@@ -1012,7 +1075,14 @@ fn check_iterfor_body(cx: &mut Cx, names: &[a::Name], args: &[a::Expr], body: &a
         })
         .unwrap_or(Ty::Unknown);
     for (i, n) in names.iter().enumerate() {
-        let ty = if i == 0 { Ty::Int } else { elem.clone() };
+        // value variables are `Opt(elem)`: the MIR protocol assigns the
+        // raw element read (nil terminates), so the SLOT can be nil on
+        // the exiting iteration even though the body never sees it.
+        let ty = if i == 0 {
+            Ty::Int
+        } else {
+            Ty::Opt(Box::new(elem.clone()))
+        };
         let res = match cx.cur_fn {
             Some(f) => {
                 let idx = cx.funcs[f].locals.len();
@@ -1041,7 +1111,33 @@ fn check_iterfor_body(cx: &mut Cx, names: &[a::Name], args: &[a::Expr], body: &a
         cx.declare(&n.name, res, n.span);
     }
     cx.loop_depth += 1;
-    check_block(cx, body);
+    // Inside the body the value variables are guaranteed non-nil (the
+    // exit branch skips the body) — narrow Opt(elem) to elem so `p+1`
+    // typechecks like before.
+    let narrow: BTreeMap<(Option<FuncId>, LocalIdx), Ty> = names
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i > 0)
+        .filter_map(|(_, n)| {
+            let res = cx.lookup(&n.name)?;
+            match res {
+                Res::Local(f, idx) if elem != Ty::Unknown => {
+                    Some(((Some(f), idx), elem.clone()))
+                }
+                Res::Global(idx) if elem != Ty::Unknown => {
+                    Some(((None, idx), elem.clone()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    if !narrow.is_empty() {
+        cx.narrow.push(narrow);
+        check_block(cx, body);
+        cx.narrow.pop();
+    } else {
+        check_block(cx, body);
+    }
     cx.loop_depth -= 1;
 }
 
@@ -1053,8 +1149,66 @@ impl Cx {
     }
 }
 
+/// Extract `x ~= nil` / `x == nil` narrowing from a condition.
+/// `invert` flips the sense (for else arms).
+/// Returns a map of (fn, local-idx) -> narrowed type for the block.
+fn narrow_from_cond(cx: &Cx, cond: &a::Expr, invert: bool) -> Option<BTreeMap<(Option<FuncId>, LocalIdx), Ty>> {
+    // unwrap `not (...)` (double inversion)
+    let mut c = cond;
+    let mut neg = invert;
+    if let a::Expr::Un { op: UnOp::Not, operand, .. } = c {
+        c = operand;
+        neg = !neg;
+    }
+    if let a::Expr::Bin { op, lhs, rhs, .. } = c {
+        let (var, is_eq) = match (op, lhs.as_ref(), rhs.as_ref()) {
+            (BinOp::Ne, v, a::Expr::Nil(_)) => (v, false),
+            (BinOp::Eq, v, a::Expr::Nil(_)) => (v, true),
+            (BinOp::Ne, a::Expr::Nil(_), v) => (v, false),
+            (BinOp::Eq, a::Expr::Nil(_), v) => (v, true),
+            _ => return None,
+        };
+        if let a::Expr::Var(n) = var {
+            // resolve the variable
+            let res = cx.lookup(&n.name)?;
+            let (key, base) = match res {
+                Res::Local(f, idx) => ((Some(f), idx), cx.funcs[f].locals[idx].ty.clone()),
+                Res::Global(idx) => ((None, idx), cx.globals[idx].ty.clone()),
+                _ => return None,
+            };
+            let inner = match &base {
+                Ty::Opt(t) => (**t).clone(),
+                _ => return None, // not nil-able: nothing to narrow
+            };
+            // `x ~= nil` (or inverted `not (x == nil)`): THEN arm sees T.
+            // `x == nil`: THEN arm knows nothing useful (it IS nil);
+            //             the ELSE arm sees T.
+            let narrows = is_eq == neg;
+            if !narrows {
+                return None;
+            }
+            let mut m = BTreeMap::new();
+            m.insert(key, inner);
+            return Some(m);
+        }
+    }
+    None
+}
+
 fn check_expr(cx: &mut Cx, e: &a::Expr) {
     let span = e.span();
+    // `math.pi` / `math.e`: namespace constants (float). Checked first
+    // so they do not fall into record-field typing.
+    if let a::Expr::Field { base, field, .. } = e {
+        if let a::Expr::Var(bn) = &**base {
+            if cx.lookup(&bn.name).is_none() && bn.name == "math" {
+                if StdFn::VALUE.iter().any(|(n, _)| *n == field.name.as_str()) {
+                    cx.set_ty(span, Ty::Float);
+                    return;
+                }
+            }
+        }
+    }
     let ty = match e {
         a::Expr::Nil(_) => Ty::Nil,
         a::Expr::Bool(_, v) => Ty::Bool,
@@ -1065,11 +1219,35 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
             match cx.lookup(&n.name) {
                 Some(Res::Local(f, idx)) => {
                     cx.set_res(n.span, Res::Local(f, idx));
-                    cx.funcs[f].locals[idx].ty.clone()
+                    // narrowed inside `if x ~= nil then ...`?
+                    let mut t = cx.funcs[f].locals[idx].ty.clone();
+                    for frame in cx.narrow.iter().rev() {
+                        if let Some(nt) = frame.get(&(Some(f), idx)) {
+                            t = nt.clone();
+                            break;
+                        }
+                    }
+                    t
                 }
                 Some(Res::Global(idx)) => {
                     cx.set_res(n.span, Res::Global(idx));
-                    cx.globals[idx].ty.clone()
+                    let mut t = cx.globals[idx].ty.clone();
+                    for frame in cx.narrow.iter().rev() {
+                        if let Some(nt) = frame.get(&(None, idx)) {
+                            t = nt.clone();
+                            break;
+                        }
+                    }
+                    t
+                }
+                Some(Res::Std(f)) => {
+                    // `string.upper` referenced as a value (not called):
+                    // function values for std fns are not first-class
+                    // in this phase; the Call case handles them. Typing
+                    // it Unknown keeps field access from cascading.
+                    let _ = f;
+                    cx.set_res(n.span, Res::Std(f));
+                    Ty::Unknown
                 }
                 Some(Res::NsFunc(ns, name)) => {
                     if ns.is_empty() {
@@ -1205,6 +1383,21 @@ fn check_expr(cx: &mut Cx, e: &a::Expr) {
             }
             // resolve Account.method(recv, args)
             let rt = cx.expr_ty(recv).unwrap_or(Ty::Unknown);
+            // std method sugar first: s.upper() / xs.insert(v) /
+            // x.abs(). A user namespace method of the same name wins
+            // (it was declared explicitly).
+            let user_has = cx
+                .namespaces
+                .values()
+                .any(|ms| ms.contains_key(&method.name));
+            if !user_has {
+                if let Some(f) = StdFn::method_for(&rt, &method.name) {
+                    cx.set_res(span, Res::Std(f));
+                    let ty = check_std_call_recv(cx, f, recv, args, span);
+                    cx.set_ty(span, ty);
+                    return;
+                }
+            }
             // find namespace by method name across namespaces (Phase 1:
             // single class idiom; the receiver's record shape must match
             // the namespace's constructor return)
@@ -1502,11 +1695,22 @@ fn check_call(cx: &mut Cx, func: &a::Expr, args: &[a::Expr], span: Span) -> Ty {
             }
         }
         a::Expr::Field { base, field, .. } => {
-            // Account.new(...)
+            // string.upper(s) / math.sqrt(x) / table.insert(xs, v) —
+            // std namespaces resolve BEFORE the base is type-checked
+            // (the namespace name itself is not a variable)
+            if let a::Expr::Var(bn) = &**base {
+                if cx.lookup(&bn.name).is_none() {
+                    if let Some(f) = StdFn::from_parts(&bn.name, &field.name) {
+                        cx.set_res(n_span(func), Res::Std(f));
+                        return check_std_call(cx, f, args, span);
+                    }
+                }
+            }
+            // Account.new(...) — user namespace
             check_expr(cx, base);
             if let a::Expr::Var(bn) = &**base {
-                if cx.namespaces.contains_key(&bn.name) {
-                    if let Some(&fid) = cx.namespaces[&bn.name].get(&field.name) {
+                if let Some(ms) = cx.namespaces.get(&bn.name) {
+                    if let Some(&fid) = ms.get(&field.name) {
                         cx.set_res(n_span(func), Res::NsFunc(bn.name.clone(), field.name.clone()));
                         return check_user_call(cx, fid, args, span);
                     }
@@ -1547,6 +1751,82 @@ fn check_call(cx: &mut Cx, func: &a::Expr, args: &[a::Expr], span: Span) -> Ty {
 
 fn n_span(e: &a::Expr) -> Span {
     e.span()
+}
+
+/// Type-check a stdlib call in dotted form: `string.sub(s, 1, 2)`.
+/// Receiver-form calls go through [`check_std_call_recv`].
+fn check_std_call(cx: &mut Cx, f: StdFn, args: &[a::Expr], span: Span) -> Ty {
+    let refs: Vec<&a::Expr> = args.iter().collect();
+    check_std_args(cx, f, &refs, span);
+    f.ret_ty()
+}
+
+/// Type-check a stdlib call in method form: `s:sub(1, 2)` /
+/// `xs.insert(v)`. The receiver is argument 1; arities account for it
+/// exactly like a plain call of the same total shape.
+fn check_std_call_recv(
+    cx: &mut Cx,
+    f: StdFn,
+    recv: &a::Expr,
+    args: &[a::Expr],
+    span: Span,
+) -> Ty {
+    let mut all: Vec<&a::Expr> = Vec::with_capacity(args.len() + 1);
+    all.push(recv);
+    all.extend(args.iter());
+    check_std_args(cx, f, &all, span);
+    f.ret_ty()
+}
+
+/// Shared arity + parameter-shape check. `args` includes the receiver
+/// for method-form calls. Mutating std functions (`table.insert`,
+/// `table.remove`, `table.sort`, `table.reverse`) take their array by
+/// exclusive borrow — a `copy()` call or a moved value is rejected.
+fn check_std_args(cx: &mut Cx, f: StdFn, args: &[&a::Expr], span: Span) {
+    use crate::stdfn::Param;
+    let full = f.full_name();
+    let min = f.min_arity();
+    let max = f.max_arity();
+    let n = args.len();
+    if n < min {
+        arity_err(cx, &full, min, n, span);
+    } else if max != usize::MAX && n > max {
+        arity_err(cx, &full, max, n, span);
+    }
+    for (i, arg) in args.iter().enumerate() {
+        if let Some(p) = f.params().get(i) {
+            let t = cx.expr_ty(*arg).unwrap_or(Ty::Unknown);
+            if !p.accepts(&t) {
+                let d = Diagnostic::error(
+                    code::WRONG_ARG_TYPE,
+                    format!("`{}` expects {} for argument {}, found {}", full, p.show(), i + 1, t.show()),
+                    arg.span(),
+                )
+                .label(format!("this is a {}", t.show()));
+                cx.err(d);
+            }
+        } else if f.arity() != usize::MAX {
+            // extra argument past the declared signature (variadic
+            // string.format/string.char accept extras silently)
+        }
+    }
+    // mutating table functions need an assignable array
+    if matches!(
+        f,
+        StdFn::TableInsert | StdFn::TableRemove | StdFn::TableSort | StdFn::TableReverse
+    ) {
+        if let Some(first) = args.first() {
+            if let a::Expr::Call { .. } = first {
+                let d = Diagnostic::error(
+                    code::WRONG_ARG_TYPE,
+                    format!("`{}` needs a variable to modify; this argument is a temporary", full),
+                    first.span(),
+                )
+                .help(format!("store it first: `local xs = ...` then `{full}(xs, ...)`"));
+                cx.err(d);
+            }
+        }
+    }
 }
 
 fn check_builtin_call(cx: &mut Cx, b: Builtin, args: &[a::Expr], span: Span, name_span: Span) -> Ty {

@@ -145,6 +145,8 @@ pub enum Callee {
     Func(ir_hir::FuncId),
     /// Builtin (print, copy, ...).
     Builtin(ir_hir::Builtin),
+    /// Standard-library function (string.upper, ...).
+    Std(ir_hir::StdFn),
 }
 
 /// One MIR statement. At most one write; reads are explicit operands.
@@ -349,6 +351,7 @@ impl Stmt {
                 let c = match callee {
                     Callee::Func(f) => format!("fn{f}"),
                     Callee::Builtin(b) => b.name().to_string(),
+                    Callee::Std(f) => f.full_name(),
                 };
                 format!(
                     "{} = {}({})",
@@ -417,6 +420,10 @@ pub struct MirFn {
     pub local_spans: Vec<Span>,
     /// Which locals own heap data (arrays/records) — from HIR types.
     pub local_owning: Vec<bool>,
+    /// Phase 5: static type of each local slot (HIR type for named
+    /// bindings, result type for temps). The native backend keeps
+    /// int/float/bool slots unboxed; the interpreter ignores this.
+    pub local_tys: Vec<ir_hir::Ty>,
 }
 
 impl MirFn {

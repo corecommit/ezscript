@@ -8,6 +8,8 @@ members = [
     "crates/ir-hir",
     "crates/ir-interp",
     "crates/ir-mir",
+    "crates/ir-rt",
+    "crates/ir-codegen",
     "crates/ir-driver",
 ]
 
@@ -18,7 +20,7 @@ members = [
 # Cranelift etc. enter in their phases.
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["Iridium contributors"]

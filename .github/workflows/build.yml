@@ -33,7 +33,10 @@ jobs:
           msystem: MingW64
           install: mingw-w64-x86_64-gcc
           path-type: inherit
+          cache: true
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "test-${{ matrix.os }}"
       - name: Build
         run: cargo build --workspace --locked ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
       - name: Test
@@ -125,7 +128,10 @@ jobs:
           msystem: MingW64
           install: mingw-w64-x86_64-gcc
           path-type: inherit
+          cache: true
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-${{ matrix.os }}"
       - name: Build release binary
         run: cargo build --release --locked -p ir-driver ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
       - name: Package
@@ -181,10 +187,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-ubuntu-latest"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-zstandard
+          restore-keys: |
+            ${{ runner.os }}-pip-
       - name: Install packaging dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/pkgvenv"
-          "$RUNNER_TEMP/pkgvenv/bin/pip" install --disable-pip-version-check zstandard
+          "$RUNNER_TEMP/pkgvenv/bin/pip" install zstandard
       - name: Build and test Arch package
         run: |
           export PATH="$RUNNER_TEMP/pkgvenv/bin:$PATH"
@@ -194,6 +208,89 @@ jobs:
           fi
           IRIDIUM_PKGVER="$PKGVER" python packaging/arch/build-package.py --out dist --skip-tests
           bash packaging/arch/test-package.sh dist/*.pkg.tar.zst
+      - name: Generate pacman repository database
+        run: |
+          export PATH="$RUNNER_TEMP/pkgvenv/bin:$PATH"
+          python3 - <<'PYEOF'
+          import hashlib, io, shutil, tarfile, zstandard
+          from pathlib import Path
+
+          repo_dir = Path("arch-repo/x86_64")
+          repo_dir.mkdir(parents=True, exist_ok=True)
+          pkgs = sorted(Path("dist").glob("*.pkg.tar.zst"))
+          assert pkgs, "no .pkg.tar.zst found in dist/"
+
+          db_buf = io.BytesIO()
+          files_buf = io.BytesIO()
+          with tarfile.open(fileobj=db_buf, mode="w:gz") as db_tf, \
+               tarfile.open(fileobj=files_buf, mode="w:gz") as files_tf:
+              for pkg in pkgs:
+                  shutil.copy2(pkg, repo_dir / pkg.name)
+                  raw = pkg.read_bytes()
+                  md5 = hashlib.md5(raw).hexdigest()
+                  sha256 = hashlib.sha256(raw).hexdigest()
+                  blob = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read()
+
+                  meta = {}
+                  optdepends = []
+                  pkg_files = []
+                  with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as tf:
+                      pkginfo = tf.extractfile(".PKGINFO").read().decode()
+                      for line in pkginfo.splitlines():
+                          if " = " not in line:
+                              continue
+                          k, v = line.split(" = ", 1)
+                          if k == "optdepend":
+                              optdepends.append(v)
+                          else:
+                              meta[k] = v
+                      for m in tf.getmembers():
+                          if m.name in (".PKGINFO", ".INSTALL", ".MTREE"):
+                              continue
+                          pkg_files.append(m.name.rstrip("/") + ("/" if m.isdir() else ""))
+
+                  entry = f"{meta['pkgname']}-{meta['pkgver']}"
+                  desc_lines = [
+                      f"%FILENAME%\n{pkg.name}",
+                      f"%NAME%\n{meta['pkgname']}",
+                      f"%BASE%\n{meta.get('pkgbase', meta['pkgname'])}",
+                      f"%VERSION%\n{meta['pkgver']}",
+                      f"%DESC%\n{meta['pkgdesc']}",
+                      f"%CSIZE%\n{len(raw)}",
+                      f"%ISIZE%\n{meta['size']}",
+                      f"%MD5SUM%\n{md5}",
+                      f"%SHA256SUM%\n{sha256}",
+                      f"%URL%\n{meta['url']}",
+                      f"%LICENSE%\n{meta['license']}",
+                      f"%ARCH%\n{meta['arch']}",
+                      f"%BUILDDATE%\n{meta['builddate']}",
+                      f"%PACKAGER%\n{meta['packager']}",
+                  ]
+                  if optdepends:
+                      desc_lines.append("%OPTDEPENDS%\n" + "\n".join(optdepends))
+                  desc_bytes = ("\n\n".join(desc_lines) + "\n\n").encode()
+
+                  files_bytes = ("%FILES%\n" + "\n".join(sorted(pkg_files)) + "\n\n").encode()
+
+                  for tf in (db_tf, files_tf):
+                      ti = tarfile.TarInfo(f"{entry}/desc")
+                      ti.size = len(desc_bytes)
+                      tf.addfile(ti, io.BytesIO(desc_bytes))
+                  ti_f = tarfile.TarInfo(f"{entry}/files")
+                  ti_f.size = len(files_bytes)
+                  files_tf.addfile(ti_f, io.BytesIO(files_bytes))
+
+          (repo_dir / "iridium.db.tar.gz").write_bytes(db_buf.getvalue())
+          (repo_dir / "iridium.db").write_bytes(db_buf.getvalue())
+          (repo_dir / "iridium.files.tar.gz").write_bytes(files_buf.getvalue())
+          (repo_dir / "iridium.files").write_bytes(files_buf.getvalue())
+          PYEOF
+      - name: Deploy pacman repo to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./arch-repo
+          keep_files: true
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

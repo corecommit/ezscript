@@ -20,14 +20,14 @@
 //!   the `diff_native` failures seen on CI.
 //! - Windows GNU host: COFF + MinGW ld. The natural pairing.
 //!
-//! So: when the host is any Windows flavor, we build the runtime for
-//! `x86_64-pc-windows-gnu` (a plain `rustup target add`, no extra
-//! tools needed — a staticlib cross-build never invokes the linker)
-//! and record the ABI in IRR_RT_ABI. `object.rs` then links with
-//! MinGW-compatible flags and asserts the ABI matches. On a genuine
-//! MSVC-only environment (no MinGW in PATH) the runner is the one
-//! that selects `x86_64-pc-windows-msvc` for the whole job, and we
-//! embed the MSVC runtime instead (IRR_RT_ABI=msvc).
+//! So: when the `ir` binary targets a Windows gnu environment, we
+//! build the runtime for `x86_64-pc-windows-gnu` (a plain `rustup
+//! target add`, no extra tools needed — a staticlib cross-build never
+//! invokes the linker) and record the ABI in IRR_RT_ABI. `object.rs`
+//! then links with MinGW-compatible flags and asserts the ABI matches.
+//! On a genuine MSVC-only environment the runner is the one that
+//! selects `x86_64-pc-windows-msvc` for the whole job (target env
+//! `msvc`), and we embed the MSVC runtime instead (IRR_RT_ABI=msvc).
 //!
 //! A cross-compile of `ir` itself (e.g. cargo build --target … on a
 //! Linux host producing a Windows ir.exe) also lands here with
@@ -49,24 +49,30 @@ fn main() {
     // the embedded ABI depends on the target of the ir binary, not the host
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ARCH");
+    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
+    println!("cargo:rerun-if-env-changed=TARGET");
     println!("cargo:rerun-if-env-changed=IRR_FORCE_RT_TARGET");
 
     // Which platform is this ir binary being built FOR? (Not where the
     // build runs — where the produced `ir` will run and emit codegen.)
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let host = host_triple();
+    // The triple `ir` itself is built for. This is the host triple for
+    // a native build and the cross triple when `--target` is passed.
+    let target = std::env::var("TARGET").unwrap_or_else(|_| host.clone());
+    let force_gnu = std::env::var_os("IRR_FORCE_RT_TARGET").is_some();
 
     // The triple to build ir-rt for. For Windows targets we force the
     // gnu ABI (see module docs) unless the ir binary itself is an
-    // msvc-target build (host msvc + no explicit override on a native
-    // msvc build). Everything else follows the host triple verbatim.
+    // msvc-target build (target env msvc). Everything else follows the
+    // target triple of the ir binary verbatim (host triple when native).
     let (rt_target, abi) = if target_os == "windows" {
-        if host.ends_with("windows-msvc") && std::env::var_os("IRR_FORCE_RT_TARGET").is_none() {
-            // ir is an msvc-target binary built on an msvc host: embed
-            // the msvc runtime. The CI workflow then pairs it with an
-            // MSVC linker.
-            (host.clone(), "msvc")
+        if target_env == "msvc" && !force_gnu {
+            // ir is an msvc-target binary: embed the msvc runtime.
+            // The CI workflow then pairs it with an MSVC linker.
+            (target, "msvc")
         } else {
             // ir targets windows-gnu, or is cross-compiled from a Unix
             // host to Windows: the runtime must be windows-gnu COFF
@@ -76,7 +82,7 @@ fn main() {
     } else {
         // Unix and everything else: the runtime follows the target
         // triple of the ir binary verbatim (host triple when native).
-        (host.clone(), "gnu")
+        (target, "gnu")
     };
     // Guard: building the runtime for an arbitrary cross target only
     // works because a staticlib build never links. If the chosen

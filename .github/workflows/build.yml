@@ -36,8 +36,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
-        env:
-          CARGO_TARGET_DIR: ${{ matrix.os == 'windows-latest' && 'target' || '' }}
       - name: Test
         run: cargo test --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
 

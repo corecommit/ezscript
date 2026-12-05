@@ -35,9 +35,9 @@ jobs:
           path-type: inherit
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
+        run: cargo build --workspace --locked ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
       - name: Test
-        run: cargo test --workspace ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
+        run: cargo test --workspace --locked ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
 
   release:
     name: release (${{ matrix.os }})
@@ -71,7 +71,7 @@ jobs:
           path-type: inherit
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
-        run: cargo build --release -p ir-driver ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
+        run: cargo build --release --locked -p ir-driver ${{ matrix.os == 'windows-latest' && '--target x86_64-pc-windows-gnu' || '' }}
       - name: Package
         shell: bash
         run: |

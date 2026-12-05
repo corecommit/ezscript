@@ -276,7 +276,6 @@ dependencies = [
  "ir-hir",
  "ir-mir",
  "ir-parser",
- "ir-rt",
  "ir-span",
  "target-lexicon",
 ]

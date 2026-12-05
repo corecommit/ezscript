@@ -61,8 +61,16 @@ def cargo_version() -> str:
     return match.group(1)
 
 
+def pkgbuild_pkgrel() -> str:
+    text = (ARCH_DIR / "PKGBUILD").read_text()
+    match = re.search(r"^pkgrel=(\d+)\s*$", text, re.MULTILINE)
+    if not match:
+        sys.exit("could not find pkgrel in packaging/arch/PKGBUILD")
+    return match.group(1)
+
+
 PKGVER = os.environ.get("IRIDIUM_PKGVER") or cargo_version()
-PKGREL = os.environ.get("IRIDIUM_PKGREL", "1")
+PKGREL = os.environ.get("IRIDIUM_PKGREL") or pkgbuild_pkgrel()
 if not PKGREL.isdigit():
     sys.exit(f"IRIDIUM_PKGREL must be a whole number, got {PKGREL!r}")
 
@@ -116,7 +124,7 @@ def pkginfo(pkgroot: Path) -> str:
         f"size = {size}",
         f"arch = {ARCH}",
         "license = MIT",
-        "depend = gcc",
+        "optdepend = gcc: link native executables produced by ir build",
     ]
     return "\n".join(lines) + "\n"
 
@@ -229,9 +237,10 @@ def verify(out: Path, expected: list[str]) -> None:
         f"arch = {ARCH}",
         "license = MIT",
         f"url = {URL}",
-        "depend = gcc",
+        "optdepend = gcc: link native executables produced by ir build",
     ):
         assert line in info.splitlines(), line
+    assert "depend = gcc" not in info.splitlines(), "gcc must not be a hard dependency"
     assert URL in install, "install hook does not point at the docs site"
 
     for name in expected:

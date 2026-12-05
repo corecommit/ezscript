@@ -15,19 +15,20 @@ Every `v*` release ships:
 
 - `iridium-linux-x86_64.zip` — `ir` for x86_64 Linux
 - `iridium-windows-x86_64.zip` — `ir.exe` for x86_64 Windows (MinGW build)
-- `iridium-<version>-1-x86_64.pkg.tar.zst` — Arch Linux package
+- `iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst` — Arch Linux package
 
 Unzip the archive and put `ir` (`ir.exe` on Windows) on your `PATH`.
 
 ### Arch Linux
 
 ```bash
-sudo pacman -U iridium-<version>-1-x86_64.pkg.tar.zst
+sudo pacman -U iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst
 ```
 
 The package installs `/usr/bin/ir`, the examples, the docs and the
-license. It depends on `gcc` because `ir build` invokes the system C
-linker. After installation the hook prints the documentation URL:
+license. `gcc` is an **optional** dependency: `ir run`/`check`/`fmt`/`repl`
+work without it, and only `ir build` needs a system C linker. After
+installation the hook prints the documentation URL:
 <https://iridium.github.io>.
 
 ### From source

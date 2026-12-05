@@ -34,9 +34,10 @@ with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
         "arch = x86_64",
         "license = MIT",
         "url = https://iridium.github.io",
-        "depend = gcc",
+        "optdepend = gcc: link native executables produced by ir build",
     ):
         assert line in info.splitlines(), line
+    assert "depend = gcc" not in info.splitlines(), "gcc must not be a hard dependency"
     assert "https://iridium.github.io" in install, "install hook has no docs URL"
     for m in tf.getmembers():
         if m.name in (".PKGINFO", ".MTREE", ".INSTALL"):

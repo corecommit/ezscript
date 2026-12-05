@@ -9,12 +9,12 @@
 
 pkgname=iridium
 pkgver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$startdir/../../Cargo.toml" | head -n1)
-pkgrel=1
+pkgrel=2
 pkgdesc="Iridium: Lua-like syntax with Rust-like memory safety — interpreter and native compiler"
 arch=('x86_64')
 url="https://iridium.github.io"
 license=('MIT')
-depends=('gcc')
+optdepends=('gcc: link native executables produced by ir build')
 makedepends=('rust')
 install=iridium.install
 source=()

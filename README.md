@@ -52,13 +52,13 @@ Prebuilt `ir` archives and the Arch Linux package are published on the
 Arch Linux:
 
 ```bash
-sudo pacman -U iridium-<version>-1-x86_64.pkg.tar.zst
+sudo pacman -U iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst
 ```
 
 The package installs `/usr/bin/ir`, the examples and the docs, and
-points users at <https://iridium.github.io> after installation. See
-`docs/USAGE.md` for all install options and the full command-line
-reference.
+points users at <https://iridium.github.io> after installation. `gcc`
+is optional — only `ir build` needs a C linker. See `docs/USAGE.md`
+for all install options and the full command-line reference.
 
 ## Repository layout
 

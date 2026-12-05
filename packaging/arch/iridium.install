@@ -16,6 +16,9 @@ Iridium is installed.
   examples : /usr/share/iridium/examples
   docs     : /usr/share/doc/iridium
 
+`ir run` works out of the box. Native builds (`ir build`) additionally
+need a C linker: install gcc if you plan to use them.
+
 Get started and read the documentation at:
   https://iridium.github.io
 EOF

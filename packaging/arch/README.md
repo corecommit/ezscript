@@ -8,7 +8,9 @@ Builds `iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst`, which installs:
 - `/usr/share/licenses/iridium/LICENSE`
 - an install hook that points users at <https://iridium.github.io>
 
-`depends=('gcc')` because `ir build` invokes the system C linker.
+`gcc` is an **optional** dependency: only `ir build` needs a C linker.
+`ir run`, `ir check`, `ir fmt` and `ir repl` work without any compiler
+installed.
 
 ## Build with makepkg (Arch)
 

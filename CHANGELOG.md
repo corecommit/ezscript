@@ -26,7 +26,8 @@
   `iridium-<version>-<pkgrel>-x86_64.pkg.tar.zst` (PKGBUILD and a
   makepkg-free builder). Release CI publishes it with the Linux and
   Windows archives; the install hook points users at
-  <https://iridium.github.io>.
+  <https://iridium.github.io>. `gcc` is only an **optional** dependency
+  (needed solely by `ir build` for linking).
 
 ### Fixed
 - **MIR/native read the wrong slot for chunk globals inside function
